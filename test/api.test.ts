@@ -267,6 +267,16 @@ describe("jobs", () => {
     expect((await call("/api/stats")).body.later).toBe(0)
   })
 
+  it("counts only open postings saved for later, as the Later list shows them", async () => {
+    const id = await seedJob()
+    await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ later: true }) })
+    expect((await call("/api/stats")).body.later).toBe(1)
+
+    await env.DB.prepare("UPDATE jobs SET closed_at = datetime('now') WHERE id = ?").bind(id).run()
+    expect((await call("/api/jobs?later=yes")).body.jobs).toHaveLength(0)
+    expect((await call("/api/stats")).body.later).toBe(0)
+  })
+
   it("filters by whether an application was sent, rejections included", async () => {
     const id = await seedJob()
     expect((await call("/api/jobs?applied=no")).body.jobs).toHaveLength(1)
