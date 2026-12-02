@@ -99,6 +99,7 @@ export function Today({
   const [stats, setStats] = useState<JobStats | null>(null)
   const [fresh, setFresh] = useState<{ jobs: Job[]; more: boolean } | null>(null)
   const [upcoming, setUpcoming] = useState<Upcoming[] | null>(null)
+  const [interviews, setInterviews] = useState<number | null>(null)
   const [schedule, setSchedule] = useState<AutoRunSchedule | null>(null)
 
   const load = useCallback(async () => {
@@ -109,7 +110,12 @@ export function Today({
     ])
     if (totals) setStats(totals)
     if (list) setFresh({ jobs: list.jobs, more: list.has_more })
-    if (active) setUpcoming(await upcomingStages(active.jobs))
+    if (active) {
+      // Stats count an interview that ended in a rejection; Today shows only the ones still going.
+      const going = active.jobs.filter((job) => job.status !== "rejected")
+      setInterviews(going.length)
+      setUpcoming(await upcomingStages(going))
+    }
     // The schedule is the master's setting; anyone else simply does not see it.
     try {
       setSchedule(await api.autoRun())
@@ -140,7 +146,7 @@ export function Today({
     { label: "New", value: freshCount, note: t("on profile, not viewed"), tone: "violet", screen: "jobs", jobsTab: "new" },
     { label: "Later", value: stats?.later ?? "—", note: t("set aside"), tone: "sky", screen: "jobs", jobsTab: "later" },
     { label: "Waiting", value: stats?.pipeline.waiting ?? "—", note: t("applied, no interview yet"), tone: "amber", screen: "applied", applied: { tab: "applied" } },
-    { label: "Interview", value: stats?.pipeline.interview ?? "—", note: t("in progress"), tone: "green", screen: "applied", applied: { tab: "interview" } },
+    { label: "Interview", value: interviews ?? "—", note: t("in progress"), tone: "green", screen: "applied", applied: { tab: "interview" } },
   ]
 
   function openJobs(tab: "new" | "later") {
