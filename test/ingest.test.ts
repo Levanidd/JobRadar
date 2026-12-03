@@ -1137,6 +1137,48 @@ describe("markMissingClosed", () => {
     const queued = await one<{ job_id: string }>(env, `SELECT job_id FROM dedup_released WHERE job_id = ?`, open!.id)
     expect(queued?.job_id).toBe(open!.id)
   })
+
+  it("raises one copy when several carry the same application, and moves the rounds onto it", async () => {
+    const company = await addSource()
+    await upsertJobs(env, company, [job({ url: "https://boards.greenhouse.io/acme/jobs/1" })], new Set())
+    const all = await addSource({ kind: "query", provider: "arbeitnow", token: "*", label: "Arbeitnow · all" })
+    await upsertJobs(env, all, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+    const product = await addSource({ kind: "query", provider: "arbeitnow", token: "product", label: "Arbeitnow product" })
+    await upsertJobs(env, product, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+
+    const primary = await one<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of IS NULL`)
+    const copies = await rows<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of IS NOT NULL ORDER BY id`)
+    expect(copies).toHaveLength(2)
+    // The application sits on every listing of the opening, a round only on one copy.
+    for (const id of [primary!.id, ...copies.map((row) => row.id)]) {
+      await env.DB.prepare(
+        `INSERT INTO user_jobs (user_id, job_id, status, applied_at) VALUES (?, ?, 'applied', '2026-11-01 10:00:00')`,
+      )
+        .bind(TEST_USER_ID, id)
+        .run()
+    }
+    await env.DB.prepare(`INSERT INTO interview_stages (user_id, job_id, title) VALUES (?, ?, 'Recruiter call')`)
+      .bind(TEST_USER_ID, copies[1].id)
+      .run()
+    await env.DB.prepare(`UPDATE jobs SET last_seen_at = '2026-10-01 00:00:00' WHERE id = ?`).bind(primary!.id).run()
+
+    await markMissingClosed(env, company, "2099-01-01 00:00:00")
+
+    const open = await rows<{ id: string }>(
+      env,
+      `SELECT id FROM jobs WHERE duplicate_of IS NULL AND closed_at IS NULL`,
+    )
+    expect(open).toHaveLength(1)
+    const stage = await one<{ job_id: string }>(env, `SELECT job_id FROM interview_stages`)
+    expect(stage?.job_id).toBe(open[0].id)
+    const verdict = await one<{ status: string }>(
+      env,
+      `SELECT status FROM user_jobs WHERE user_id = ? AND job_id = ?`,
+      TEST_USER_ID,
+      open[0].id,
+    )
+    expect(verdict?.status).toBe("applied")
+  })
 })
 
 describe("archiveStaleSearchBoardJobs", () => {

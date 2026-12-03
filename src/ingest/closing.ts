@@ -41,7 +41,8 @@ function compareListings(
 
 /**
  * An open copy pointing at a closed primary is invisible. One open copy becomes
- * the primary; the rest follow it. A copy someone has acted on is never demoted.
+ * the primary; the rest follow it, and whatever someone attached to them moves
+ * onto that one.
  */
 export async function releaseClosedPrimaries(env: Bindings, sourceId: number | null = null): Promise<string[]> {
   const promoted: string[] = []
@@ -90,17 +91,18 @@ export async function releaseClosedPrimaries(env: Bindings, sourceId: number | n
     const writes: D1PreparedStatement[] = []
     const raised: string[] = []
     for (const [parent, group] of byParent) {
-      const protectedChildren = group.filter((row) => guarded.has(row.id))
-      const pool = protectedChildren.length > 1 ? protectedChildren : group
-      const heir = [...pool].sort((a, b) => compareListings(a, b, guarded))[0]!
-      const standAlone = protectedChildren.length > 1 ? protectedChildren : [heir]
-      for (const row of standAlone) {
-        writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(row.id))
-        raised.push(row.id)
-      }
+      // One heir per opening. Verdicts are copied onto every copy, so several copies
+      // usually carry the same application; raising each of them split one opening
+      // into several in the lists. The other copies hand their verdicts and rounds over.
+      const heir = [...group].sort((a, b) => compareListings(a, b, guarded))[0]!
+      writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(heir.id))
+      raised.push(heir.id)
       for (const row of group) {
-        if (standAlone.some((item) => item.id === row.id)) continue
+        if (row.id === heir.id) continue
         writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE id = ?`).bind(heir.id, row.id))
+        if (!guarded.has(row.id)) continue
+        writes.push(inheritUserJobs(env, row.id, heir.id))
+        writes.push(env.DB.prepare(`UPDATE interview_stages SET job_id = ? WHERE job_id = ?`).bind(heir.id, row.id))
       }
       writes.push(inheritFirstSeen(env, parentSeen.get(parent) ?? heir.first_seen_at, heir.id))
       writes.push(inheritUserJobs(env, parent, heir.id))
