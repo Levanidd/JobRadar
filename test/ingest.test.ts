@@ -228,8 +228,9 @@ describe("upsertJobs", () => {
       new Set(),
     )
     const first = await one<{ id: string }>(env, `SELECT id FROM jobs`)
+    // Relative to today: an exact repost only counts within 60 days of the application.
     await env.DB.prepare(
-      `INSERT INTO user_jobs (user_id, job_id, status, applied_at) VALUES (?, ?, 'applied', '2026-10-06 07:18:20')`,
+      `INSERT INTO user_jobs (user_id, job_id, status, applied_at) VALUES (?, ?, 'applied', datetime('now', '-10 days'))`,
     )
       .bind(TEST_USER_ID, first!.id)
       .run()
