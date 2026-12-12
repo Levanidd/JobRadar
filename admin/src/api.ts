@@ -294,6 +294,11 @@ export const api = {
     return request(days ? `/stats?days=${days}` : "/stats")
   },
 
+  /** Stats without found and open (both 0): cheap enough for Today and Applied to load each time. */
+  statsSummary(): Promise<JobStats> {
+    return request("/stats?summary=1")
+  },
+
   createApplied(body: {
     title: string
     company: string

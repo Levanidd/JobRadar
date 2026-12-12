@@ -338,6 +338,32 @@ describe("jobs", () => {
     expect((await call(`/api/jobs/${id}`)).body.job.interviewed_at).toBe(interview.body.interviewed_at)
   })
 
+  it("gives the same personal numbers in the summary as in the full stats", async () => {
+    const later = await seedJob()
+    await call(`/api/jobs/${later}`, { method: "PATCH", body: JSON.stringify({ later: true }) })
+    await seedJob(
+      { externalId: "2", title: "Product Lead", url: "https://boards.greenhouse.io/globex/jobs/2", company: "Globex" },
+      { label: "Globex", token: "globex" },
+    )
+    // seedJob returns the first row, so look the second one up by its URL.
+    const applied = (await one<{ id: string }>(env, `SELECT id FROM jobs WHERE url = ?`, "https://boards.greenhouse.io/globex/jobs/2"))!.id
+    await call(`/api/jobs/${applied}`, { method: "PATCH", body: JSON.stringify({ status: "applied" }) })
+
+    const full = (await call("/api/stats")).body
+    const summary = (await call("/api/stats?summary=1")).body
+    expect(full.found).toBeGreaterThan(0)
+    expect(summary).toMatchObject({
+      found: 0,
+      open: 0,
+      viewed: full.viewed,
+      later: full.later,
+      applied: full.applied,
+      pipeline: full.pipeline,
+    })
+    expect(summary.later).toBe(1)
+    expect(summary.applied).toBe(1)
+  })
+
   it("refuses an unknown status and an empty patch", async () => {
     const id = await seedJob()
     expect(await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ status: "boss" }) })).toMatchObject({

@@ -132,6 +132,8 @@ stats.get("/api/stats", async (c) => {
   // viewed when it was marked viewed or applied to, as an application when it
   // was sent. The two charts keep their own fixed windows — that is what they are for.
   const since = periodStart(c.req.query("days"))
+  /** `summary=1` skips found and open, the only numbers that need every posting. */
+  const summary = c.req.query("summary") === "1"
   const found = since ? "j.first_seen_at >= ?" : "1"
   const acted = (column: string) => (since ? `uj.${column} >= ?` : `uj.${column} IS NOT NULL`)
   // Applying means the posting was looked at, so it counts as viewed even
@@ -146,7 +148,22 @@ stats.get("/api/stats", async (c) => {
   const [totals, pipeline, companies, weeks, months] = await c.env.DB.batch<
     TotalsRow | PipelineRow | CompanyRow | Bucket
   >([
-    c.env.DB.prepare(
+    summary
+      ? // Today and Applied need only the person's own marks: start from their rows in
+        // user_jobs instead of walking every posting (~700k rows read per call).
+        c.env.DB.prepare(
+          `SELECT
+             0 AS found,
+             0 AS open,
+             SUM(CASE WHEN ${saw} THEN 1 ELSE 0 END) AS viewed,
+             SUM(CASE WHEN ${acted("later_at")} AND j.closed_at IS NULL AND uj.viewed_at IS NULL AND uj.applied_at IS NULL AND COALESCE(uj.status, 'new') NOT IN ('applied', 'interview', 'rejected') THEN 1 ELSE 0 END) AS later,
+             SUM(CASE WHEN ${acted("applied_at")} THEN 1 ELSE 0 END) AS applied
+           ${applications}
+           WHERE uj.user_id = ?
+             AND (uj.viewed_at IS NOT NULL OR uj.applied_at IS NOT NULL OR uj.later_at IS NOT NULL)
+             AND ${where}`,
+        ).bind(...(since ? [since, since, since, since, ...binds] : binds))
+      : c.env.DB.prepare(
       `SELECT
          -- Later counts only open postings, like the Later tab: a closed one can't be acted on.
          SUM(CASE WHEN ${found} THEN 1 ELSE 0 END) AS found,
