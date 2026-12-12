@@ -104,7 +104,7 @@ export function Today({
 
   const load = useCallback(async () => {
     const [totals, list, active] = await Promise.all([
-      run(() => api.stats()),
+      run(() => api.statsSummary()),
       run(() => api.jobs({ applied: "no", later: "no", viewed: "no", min_score: 50, sort: "score", dir: "desc", limit: 50 })),
       run(() => api.applied("interview")),
     ])
