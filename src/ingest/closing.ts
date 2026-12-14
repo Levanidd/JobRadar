@@ -41,8 +41,8 @@ function compareListings(
 
 /**
  * An open copy pointing at a closed primary is invisible. One open copy becomes
- * the primary; the rest follow it, and whatever someone attached to them moves
- * onto that one.
+ * the primary; the rest follow it, the closed primary included, and whatever
+ * someone attached to them moves onto that one.
  */
 export async function releaseClosedPrimaries(env: Bindings, sourceId: number | null = null): Promise<string[]> {
   const promoted: string[] = []
@@ -97,9 +97,19 @@ export async function releaseClosedPrimaries(env: Bindings, sourceId: number | n
       const heir = [...group].sort((a, b) => compareListings(a, b, guarded))[0]!
       writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(heir.id))
       raised.push(heir.id)
+      // The closed primary and its closed copies follow the heir too. Left as a
+      // primary, the closed row stays in Applied beside the heir, and when the heir
+      // closes in turn the next copy is raised: one opening, three rows (1Global).
+      writes.push(
+        env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE (id = ? OR duplicate_of = ?) AND id != ?`).bind(
+          heir.id,
+          parent,
+          parent,
+          heir.id,
+        ),
+      )
       for (const row of group) {
         if (row.id === heir.id) continue
-        writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE id = ?`).bind(heir.id, row.id))
         if (!guarded.has(row.id)) continue
         writes.push(inheritUserJobs(env, row.id, heir.id))
         writes.push(env.DB.prepare(`UPDATE interview_stages SET job_id = ? WHERE job_id = ?`).bind(heir.id, row.id))
