@@ -164,6 +164,39 @@ describe("sources", () => {
 })
 
 describe("jobs", () => {
+  it("shows a dropped title only when asked, computed as off_profile", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    expect(await one(env, `SELECT job_id FROM user_jobs WHERE job_id = ?`, id)).toBeNull()
+
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+    const any = await call("/api/jobs?status=any")
+    expect(any.body.jobs).toHaveLength(1)
+    expect(any.body.jobs[0]).toMatchObject({ id, status: "off_profile", score: null })
+    expect(any.body.jobs[0]).not.toHaveProperty("has_row")
+    const pile = await call("/api/jobs?status=off_profile")
+    expect(pile.body.jobs.map((job: { id: string }) => job.id)).toEqual([id])
+
+    const detail = await call(`/api/jobs/${id}`)
+    expect(detail.body.job).toMatchObject({ status: "off_profile" })
+  })
+
+  it("parks a dropped title's new row when a person marks it, so it is not queued", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ viewed: true }) })
+    expect(await one(env, `SELECT status, score FROM user_jobs WHERE job_id = ?`, id)).toMatchObject({
+      status: "off_profile",
+      score: 0,
+    })
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+  })
+
+  it("leaves a fresh passing title out of the off_profile pile", async () => {
+    const id = await seedJob()
+    await env.DB.prepare(`DELETE FROM user_jobs WHERE job_id = ?`).bind(id).run()
+    expect((await call("/api/jobs?status=off_profile")).body.jobs).toEqual([])
+    expect((await call("/api/jobs?status=any")).body.jobs[0]).toMatchObject({ id, status: "new" })
+  })
+
   it("lists a job with its source label and tier", async () => {
     await seedJob()
     const res = await call("/api/jobs")
