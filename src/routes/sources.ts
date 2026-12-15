@@ -114,7 +114,15 @@ sources.post("/api/sources/:id/run", async (c) => {
   const run = await runSource(c.env, source)
   if (c.req.query("score") === "0") return c.json({ run, scored: 0 })
   const userId = currentUser(c).id
-  const { scored } = await prefilterAndScore(c.env, userId, undefined, { kind: "source", userId, trigger: "manual" })
+  // Only this board's postings: the whole live queue is the cycle's job, and
+  // walking it here read ~110k rows per click.
+  const { scored } = await prefilterAndScore(
+    c.env,
+    userId,
+    undefined,
+    { kind: "source", userId, trigger: "manual" },
+    { sourceId: source.id },
+  )
   return c.json({ run, scored })
 })
 
