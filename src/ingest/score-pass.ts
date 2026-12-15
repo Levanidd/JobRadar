@@ -42,8 +42,11 @@ async function scoreWindowDays(env: Bindings, userId: number): Promise<number> {
 
 async function freshScoringClaims(env: Bindings, userId: number): Promise<number> {
   const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM user_jobs
-     WHERE user_id = ? AND scoring_claimed_at IS NOT NULL
+    // scoring_claim_id is set and cleared together with scoring_claimed_at, and
+    // only it has a partial index. Filtering on the timestamp alone read every
+    // row the person has (230k, 1.4s) on each scoring pass.
+    `SELECT COUNT(*) AS n FROM user_jobs INDEXED BY idx_user_jobs_claim
+     WHERE user_id = ? AND scoring_claim_id IS NOT NULL
        AND scoring_claimed_at >= datetime('now', ?)`,
   )
     .bind(userId, CLAIM_TTL)
@@ -162,7 +165,7 @@ export async function prefilterAndScore(
   userId: number,
   limit?: number,
   usage: UsageContext = { kind: "score", userId, trigger: "manual" },
-  options: { includeOld?: boolean; onlyIds?: string[] } = {},
+  options: { includeOld?: boolean; onlyIds?: string[]; sourceId?: number } = {},
 ): Promise<ScorePass> {
   const blocked = await excludeBlockedCompaniesForUser(env, userId, "j.company_key")
   const windowDays = await scoreWindowDays(env, userId)
@@ -170,7 +173,7 @@ export async function prefilterAndScore(
   const open = await env.DB.prepare(
     `SELECT j.id, j.company, j.company_key, j.title, j.location, j.url, j.dedup_key, uj.flags,
             ${NO_TEXT} AS no_text
-     FROM jobs j INDEXED BY idx_jobs_live
+     FROM jobs j INDEXED BY ${options.sourceId !== undefined ? "idx_jobs_open_source" : "idx_jobs_live"}
      ${JOB_TEXT_JOIN}
      LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
      WHERE j.closed_at IS NULL AND j.duplicate_of IS NULL AND uj.score IS NULL
@@ -179,6 +182,7 @@ export async function prefilterAndScore(
        AND COALESCE(uj.scoring_attempts, 0) < 3
        AND (? = 1 OR j.first_seen_at >= datetime('now', ?))
        AND (${options.onlyIds ? "j.id IN (SELECT value FROM json_each(?))" : "1=1"})
+       AND (${options.sourceId !== undefined ? "j.source_id = ?" : "1=1"})
        AND ${blocked.sql}
      ORDER BY j.first_seen_at
      LIMIT ?`,
@@ -189,6 +193,7 @@ export async function prefilterAndScore(
       options.includeOld || options.onlyIds ? 1 : 0,
       `-${windowDays} days`,
       ...(options.onlyIds ? [JSON.stringify(options.onlyIds)] : []),
+      ...(options.sourceId !== undefined ? [options.sourceId] : []),
       ...blocked.binds,
       CANDIDATE_WINDOW,
     )
