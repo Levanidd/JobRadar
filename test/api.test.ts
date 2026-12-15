@@ -5,7 +5,8 @@ import worker from "../src/index"
 import { pickSources, upsertJobs, type SourcePolicy } from "../src/ingest"
 import { dueSlot, maybeAutoRun, sanitizeTimes, saveSchedule } from "../src/schedule"
 import type { RawJob, SourceRow } from "../src/types"
-import { one, testEnv, type TestEnv } from "./helpers/d1"
+import { DEFAULT_PREFILTER, passesPrefilter } from "../src/prefilter"
+import { TEST_USER_ID, one, testEnv, type TestEnv } from "./helpers/d1"
 
 let env: TestEnv
 
@@ -57,7 +58,11 @@ async function seedJob(over: Partial<RawJob> = {}, sourceOver: Partial<SourceRow
     ],
     new Set(),
   )
-  const job = await one<{ id: string }>(env, `SELECT id FROM jobs LIMIT 1`)
+  const job = await one<{ id: string; title: string }>(env, `SELECT id, title FROM jobs LIMIT 1`)
+  // What the scoring pass's prefilter walk does: a passing title gets an empty row, which lists it.
+  if (passesPrefilter(job!.title, DEFAULT_PREFILTER)) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO user_jobs (user_id, job_id) VALUES (?, ?)`).bind(TEST_USER_ID, job!.id).run()
+  }
   return job!.id
 }
 
@@ -732,7 +737,8 @@ describe("profile", () => {
     })
     expect(saved.body.prefilter).toEqual({ keep: ["Product Manager"], drop: ["Werkstudent"] })
     expect(saved.body.blacklist).toEqual([{ company_key: "acme", company: "Acme GmbH" }])
-    expect(saved.body.applied).toEqual({ dropped: 1, restored: 0 })
+    // The dropped title never had a row, so there is nothing to drop.
+    expect(saved.body.applied).toEqual({ dropped: 0, restored: 0 })
 
     const loaded = await call("/api/profile")
     expect(loaded.body).toMatchObject({ content: "senior pm" })
