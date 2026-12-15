@@ -6,10 +6,12 @@ import { placeholders } from "../db"
 import { rekeyDedupBatch, unlinkDedupBatch } from "../dedup-rekey"
 import { createManualJob, prefilterAndScore, scoreJobsByIds, scoreOneJob, setPrimaryListing } from "../ingest"
 import { backfillJobTexts, backfillTextHashes, JOB_DESCRIPTION, JOB_TEXT_JOIN } from "../job-text"
+import { passesPrefilter } from "../prefilter"
 import { QuotaError } from "../quota"
+import { resolveUserPrefilter } from "../settings"
 import { JOB_STATUSES } from "../../shared/domain"
 import type { AppEnv } from "../types"
-import { JOB_COLUMNS, JOB_SOURCE, appliedFilters, jobFilters, jobOrder, jobsFromUser, userJobsHint } from "./job-query"
+import { JOB_COLUMNS, JOB_SOURCE, appliedFilters, jobFilters, jobOrder, jobsFromUser, markDroppedTitles, userJobsHint } from "./job-query"
 
 export const jobs = new Hono<AppEnv>()
 
@@ -50,6 +52,7 @@ async function loadJobDetail(env: AppEnv["Bindings"], userId: number, id: string
     .bind(userId, id)
     .first<Record<string, unknown> & { duplicate_of: string | null }>()
   if (!row) return null
+  await markDroppedTitles(env, userId, [row])
 
   const root = row.duplicate_of || id
   const group = await env.DB.prepare(
@@ -139,8 +142,8 @@ jobs.get("/api/applied", async (c) => {
      LIMIT 200`,
   )
     .bind(userId, ...binds)
-    .all()
-  return c.json({ jobs: rows.results })
+    .all<Record<string, unknown>>()
+  return c.json({ jobs: await markDroppedTitles(c.env, userId, rows.results) })
 })
 
 jobs.post("/api/applied", async (c) => {
@@ -230,8 +233,12 @@ jobs.get("/api/jobs", async (c) => {
      WHERE j.id IN (${placeholders(ids.length)})`,
   )
     .bind(userId, ...ids)
-    .all<{ id: string }>()
-  const byId = new Map(loaded.results.map((row) => [row.id, row]))
+    .all<Record<string, unknown> & { id: string; status?: string }>()
+  const marked = await markDroppedTitles(c.env, userId, loaded.results)
+  // The off_profile pile takes postings without a row; one whose title passes
+  // was only not walked yet, so it is left out of this page.
+  const shown = c.req.query("status") === "off_profile" ? marked.filter((row) => row.status === "off_profile") : marked
+  const byId = new Map(shown.map((row) => [row.id, row]))
   return c.json({
     jobs: ids.flatMap((id) => { const row = byId.get(id); return row ? [row] : [] }),
     has_more: hasMore,
@@ -371,13 +378,25 @@ jobs.patch("/api/jobs/:id", async (c) => {
     return c.json({ error: "nothing to update" }, 400)
   }
 
-  const root = await c.env.DB.prepare(`SELECT COALESCE(duplicate_of, id) AS id FROM jobs WHERE id = ?`)
+  const root = await c.env.DB.prepare(
+    `SELECT p.id, p.title FROM jobs j JOIN jobs p ON p.id = COALESCE(j.duplicate_of, j.id) WHERE j.id = ?`,
+  )
     .bind(id)
-    .first<{ id: string }>()
+    .first<{ id: string; title: string }>()
   if (!root) return c.json({ error: "not found" }, 404)
   const jobId = root.id
 
-  await c.env.DB.prepare(`INSERT OR IGNORE INTO user_jobs (user_id, job_id) VALUES (?, ?)`).bind(userId, jobId).run()
+  // A dropped title has no row until a person marks it. It starts parked, as it
+  // reads in the list, so the mark does not queue it for scoring.
+  const parked = !passesPrefilter(root.title, await resolveUserPrefilter(c.env, userId))
+  await c.env.DB.prepare(
+    parked
+      ? `INSERT OR IGNORE INTO user_jobs (user_id, job_id, status, score, score_reason, flags)
+         VALUES (?, ?, 'off_profile', 0, 'prefilter', '[]')`
+      : `INSERT OR IGNORE INTO user_jobs (user_id, job_id) VALUES (?, ?)`,
+  )
+    .bind(userId, jobId)
+    .run()
 
   const sets: string[] = []
   const binds: (string | null)[] = []
