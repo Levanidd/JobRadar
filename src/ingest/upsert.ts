@@ -546,6 +546,11 @@ export function inheritUserJobs(env: Bindings, fromId: string, toId: string): D1
      SELECT user_id, ?, status, score, score_reason, flags, notes,
             applied_at, viewed_at, later_at, notified_at, interviewed_at, cv_url, claude_comment
      FROM user_jobs WHERE job_id = ?
+       -- A bare prefilter park carries nothing: the new listing gets no row, like any dropped title.
+       AND NOT (status = 'off_profile' AND applied_at IS NULL AND interviewed_at IS NULL
+         AND viewed_at IS NULL AND later_at IS NULL AND TRIM(COALESCE(notes, '')) = ''
+         AND TRIM(COALESCE(cv_url, '')) = '' AND TRIM(COALESCE(claude_comment, '')) = ''
+         AND COALESCE(flags, '') NOT LIKE '%"repost_of"%')
      ON CONFLICT(user_id, job_id) DO UPDATE SET
        cv_url = COALESCE(user_jobs.cv_url, excluded.cv_url),
        claude_comment = COALESCE(user_jobs.claude_comment, excluded.claude_comment),
