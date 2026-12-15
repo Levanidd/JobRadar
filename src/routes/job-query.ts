@@ -74,6 +74,10 @@ export async function jobFilters(c: Ctx, withCompanies: boolean, anchored = fals
   binds.push(...blocked.binds)
   // A user_jobs row is always present on that path, and status itself is NOT NULL.
   const statusExpr = anchored ? "uj.status" : "COALESCE(uj.status, 'new')"
+  // Only a title that passed this person's prefilter gets a row (the scoring
+  // pass walks new postings and creates it). No row means the title was dropped,
+  // or the posting is too fresh to have been walked yet: neither is listed.
+  if (!anchored) clauses.push("uj.job_id IS NOT NULL")
 
   // Nothing is dropped from the list for good: the default view hides what the
   // prefilter and the user set aside, `any` brings the whole pile back.
