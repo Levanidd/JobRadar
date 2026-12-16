@@ -1382,3 +1382,43 @@ describe("archiveStaleSearchBoardJobs", () => {
     })
   })
 })
+
+describe("unlinkDedupBatch", () => {
+  it("gives a freed copy a fresh row and puts it back in the score window", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, first_seen_at, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, '2026-01-01 00:00:00', ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "London", "https://acme.example/c", "parent").run()
+    await env.DB.prepare(`INSERT INTO user_jobs (user_id, job_id, status, score) VALUES (?, 'parent', 'new', 70)`)
+      .bind(TEST_USER_ID)
+      .run()
+
+    const result = await unlinkDedupBatch(env, 0, 50)
+    expect(result.unlinked).toBe(1)
+
+    const child = await one<{ duplicate_of: string | null; first_seen_at: string }>(
+      env,
+      `SELECT duplicate_of, first_seen_at FROM jobs WHERE id = 'child'`,
+    )
+    expect(child?.duplicate_of).toBeNull()
+    expect((child?.first_seen_at ?? "") > "2026-01-01 00:00:00").toBe(true)
+    const row = await one<{ status: string; score: number | null }>(
+      env,
+      `SELECT status, score FROM user_jobs WHERE user_id = ? AND job_id = 'child'`,
+      TEST_USER_ID,
+    )
+    expect(row).toMatchObject({ status: "new", score: null })
+  })
+
+  it("keeps Berlin and Berlin, Germany linked", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin, Germany", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "Berlin", "https://acme.example/c", "parent").run()
+    expect((await unlinkDedupBatch(env, 0, 50)).unlinked).toBe(0)
+  })
+})
