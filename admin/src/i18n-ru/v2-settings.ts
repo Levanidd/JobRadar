@@ -1,5 +1,13 @@
 /** Russian for the redesigned Settings screen at /v2/#settings. Keys are the English strings passed to t(). */
 export const ru: Record<string, string> = {
+  Duplicates: "Дубли",
+  "Recomputes duplicate keys for open jobs, then unlinks copies that turned out to be in another place. Unlinked copies go back to scoring. Nothing is deleted.":
+    "Пересчитывает ключи дублей у открытых вакансий, затем отвязывает копии, которые оказались в другом месте. Отвязанные копии снова уходят на скоринг. Ничего не удаляется.",
+  "Recount duplicates": "Пересчитать дубли",
+  "Recounting…": "Пересчитываю…",
+  "Keys: batch {done}, changed {changed}": "Ключи: пачка {done}, изменено {changed}",
+  "Links: batch {done}, unlinked {changed}": "Связи: пачка {done}, отвязано {changed}",
+  "Done: keys changed {keys}, copies unlinked {links}": "Готово: ключей изменено {keys}, копий отвязано {links}",
   "Everything about the system as a whole rather than one person's search.":
     "Всё, что касается системы целиком, а не поиска одного человека.",
   "Settings sections": "Разделы настроек",
