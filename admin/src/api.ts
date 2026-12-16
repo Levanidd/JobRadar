@@ -163,6 +163,12 @@ function patchJob(
 }
 
 export const api = {
+  /** One batch of the dedup rekey: phase "keys" rewrites keys, "links" unlinks copies in other places. Master only. */
+  rekeyDedup(phase: "keys" | "links", after: number, limit = 200) {
+    return post<{ phase: string; after: number; updated?: number; unlinked?: number; reset?: number }>(
+      `/jobs/rekey-dedup?phase=${phase}&after=${after}&limit=${limit}`,
+    )
+  },
   async verify(): Promise<AuthUser> {
     return request("/me")
   },
