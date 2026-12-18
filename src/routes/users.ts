@@ -1,6 +1,7 @@
 import { Hono } from "hono"
 
 import { masterGuard } from "../auth"
+import { readPersonal, writePersonal } from "../personal"
 import { loadScoreQuota } from "../quota"
 import { listOpenCompanies } from "../settings"
 import type { AppEnv, UserRole } from "../types"
@@ -21,6 +22,21 @@ export const users = new Hono<AppEnv>()
 users.get("/api/me", async (c) => {
   const user = c.get("user")
   return c.json({ ...user, score_quota: await loadScoreQuota(c.env, user.id) })
+})
+
+// Personal contacts for the copy buttons on a job. Master-only for now.
+users.get("/api/me/personal", async (c) => {
+  const denied = masterGuard(c)
+  if (denied) return denied
+  return c.json(await readPersonal(c.env, c.get("user").id))
+})
+
+users.put("/api/me/personal", async (c) => {
+  const denied = masterGuard(c)
+  if (denied) return denied
+  const body: unknown = await c.req.json().catch(() => null)
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "bad body" }, 400)
+  return c.json(await writePersonal(c.env, c.get("user").id, body))
 })
 
 users.get("/api/users", async (c) => {

@@ -1,5 +1,15 @@
 /** Russian for the redesigned Settings screen at /v2/#settings. Keys are the English strings passed to t(). */
 export const ru: Record<string, string> = {
+  "Personal data": "Личные данные",
+  "Filled fields show as copy buttons on every job, left of its actions.":
+    "Заполненные поля появятся в каждой вакансии маленькими кнопками слева от действий: нажатие копирует значение.",
+  "Personal data saved": "Личные данные сохранены",
+  Email: "Почта",
+  Phone: "Телефон",
+  "Copied: {field}": "Скопировано: {field}",
+  "Copy {field}": "Скопировать: {field}",
+  "Copy personal data": "Скопировать личные данные",
+  "Could not copy to the clipboard": "Не удалось скопировать в буфер обмена",
   Duplicates: "Дубли",
   "Recomputes duplicate keys for open jobs, then unlinks copies that turned out to be in another place. Unlinked copies go back to scoring. Nothing is deleted.":
     "Пересчитывает ключи дублей у открытых вакансий, затем отвязывает копии, которые оказались в другом месте. Отвязанные копии снова уходят на скоринг. Ничего не удаляется.",

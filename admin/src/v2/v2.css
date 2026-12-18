@@ -1088,6 +1088,20 @@ button:disabled {
   gap: 8px;
 }
 
+/* Copy buttons for the master's contacts, left of a job's actions. */
+.copy-contacts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.icon-btn.copy-contact {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
 .section {
   display: flex;
   flex-direction: column;
