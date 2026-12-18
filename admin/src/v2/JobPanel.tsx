@@ -696,7 +696,6 @@ export function JobPanel({
 
             {pipeline ? (
               <div className="actions" style={{ marginTop: 6 }}>
-                <CopyContacts />
                 <span className="chip chip-amber" style={{ height: 34, padding: "0 12px", borderRadius: 10, fontSize: 13 }}>
                   <Icon name="check" size={14} />
                   {job.applied_at ? t("Applied {date}", { date: shortDate(job.applied_at) }) : t("Applied")}
@@ -726,11 +725,11 @@ export function JobPanel({
                 <button type="button" className="btn-link" style={{ marginLeft: "auto" }} onClick={clearApplied}>
                   {t("Clear the applied mark")}
                 </button>
+                <CopyContacts />
               </div>
             ) : (
               <div className="section" style={{ gap: 10, marginTop: 6 }}>
                 <div className="actions">
-                  <CopyContacts />
                   <button type="button" className="btn btn-primary" onClick={() => handlers.onStatus("applied")}>
                     {t("Applied")}
                   </button>
@@ -758,6 +757,7 @@ export function JobPanel({
                       {t("Open CV")}
                     </a>
                   ) : null}
+                  <CopyContacts />
                 </div>
               </div>
             )}

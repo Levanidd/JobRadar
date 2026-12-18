@@ -135,7 +135,7 @@ export function Settings(_props: { onScreen: (screen: Screen) => void }) {
           <Section
             id="personal"
             title={t("Personal data")}
-            sub={t("Filled fields show as copy buttons on every job, left of its actions.")}
+            sub={t("Filled fields show as copy buttons on every job, at the right of its actions.")}
           >
             <PersonalSettings />
           </Section>

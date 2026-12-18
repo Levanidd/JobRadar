@@ -1,8 +1,8 @@
 /** Russian for the redesigned Settings screen at /v2/#settings. Keys are the English strings passed to t(). */
 export const ru: Record<string, string> = {
   "Personal data": "Личные данные",
-  "Filled fields show as copy buttons on every job, left of its actions.":
-    "Заполненные поля появятся в каждой вакансии маленькими кнопками слева от действий: нажатие копирует значение.",
+  "Filled fields show as copy buttons on every job, at the right of its actions.":
+    "Заполненные поля появятся в каждой вакансии маленькими кнопками справа от действий: нажатие копирует значение.",
   "Personal data saved": "Личные данные сохранены",
   Email: "Почта",
   Phone: "Телефон",
