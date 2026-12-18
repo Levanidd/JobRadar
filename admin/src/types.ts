@@ -473,3 +473,11 @@ export type LabRunInput = {
   seed: number
   candidates: LabCandidateInput[]
 }
+
+/** The master's contacts, copied from a job card with one click. Empty string = not set. */
+export type PersonalData = {
+  email: string
+  linkedin: string
+  phone: string
+  github: string
+}

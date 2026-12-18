@@ -6,6 +6,7 @@ import { formatSalary } from "../components/common"
 import { statusLabel } from "../components/job-status"
 import { useT } from "../i18n"
 import type { InterviewStage, Job, JobDuplicate, JobStatus } from "../types"
+import { CopyContacts } from "./CopyContacts"
 import { parseClaudeComment, type CommentMessage, type CommentPart } from "./claude-comment"
 import { CompanyMark, Icon, Score, flagLabels, repostLabel, shortDate } from "./ui"
 
@@ -695,6 +696,7 @@ export function JobPanel({
 
             {pipeline ? (
               <div className="actions" style={{ marginTop: 6 }}>
+                <CopyContacts />
                 <span className="chip chip-amber" style={{ height: 34, padding: "0 12px", borderRadius: 10, fontSize: 13 }}>
                   <Icon name="check" size={14} />
                   {job.applied_at ? t("Applied {date}", { date: shortDate(job.applied_at) }) : t("Applied")}
@@ -728,6 +730,7 @@ export function JobPanel({
             ) : (
               <div className="section" style={{ gap: 10, marginTop: 6 }}>
                 <div className="actions">
+                  <CopyContacts />
                   <button type="button" className="btn btn-primary" onClick={() => handlers.onStatus("applied")}>
                     {t("Applied")}
                   </button>

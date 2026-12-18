@@ -7,13 +7,15 @@ import "../settings.css"
 import { AutoRunSettings } from "./settings/AutoRun"
 import { DedupRekey } from "./settings/Dedup"
 import { ModelUsageLog, RunLog } from "./settings/Logs"
+import { PersonalSettings } from "./settings/Personal"
 import { ModelPicker, ProfilePromptEditor } from "./settings/Model"
 import { UserProfile } from "./settings/UserProfile"
 import { Users } from "./settings/Users"
 
-type SectionId = "ai" | "auto" | "log" | "usage" | "users" | "dedup"
+type SectionId = "personal" | "ai" | "auto" | "log" | "usage" | "users" | "dedup"
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
+  { id: "personal", label: "Personal data" },
   { id: "ai", label: "AI" },
   { id: "auto", label: "Auto-run" },
   { id: "log", label: "Run log" },
@@ -50,7 +52,7 @@ function Section({ id, title, sub, children }: { id: SectionId; title: string; s
 export function Settings(_props: { onScreen: (screen: Screen) => void }) {
   const t = useT()
   const [subject, setSubject] = useState<ManagedUser | null>(null)
-  const [current, setCurrent] = useState<SectionId>(() => sectionFromHash() ?? "ai")
+  const [current, setCurrent] = useState<SectionId>(() => sectionFromHash() ?? "personal")
   const sectionsRef = useRef<HTMLDivElement>(null)
 
   function jump(id: SectionId, smooth = true) {
@@ -130,6 +132,14 @@ export function Settings(_props: { onScreen: (screen: Screen) => void }) {
         </nav>
 
         <div className="set-sections" ref={sectionsRef}>
+          <Section
+            id="personal"
+            title={t("Personal data")}
+            sub={t("Filled fields show as copy buttons on every job, left of its actions.")}
+          >
+            <PersonalSettings />
+          </Section>
+
           <Section id="ai" title={t("AI")}>
             <ModelPicker />
             <ProfilePromptEditor />

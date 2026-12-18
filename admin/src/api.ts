@@ -32,6 +32,7 @@ import type {
   Tier,
   AuthUser,
   ManagedUser,
+  PersonalData,
 } from "./types"
 
 const STORAGE_KEY = "jobradar.token"
@@ -175,6 +176,14 @@ export const api = {
 
   me(): Promise<AuthUser> {
     return request("/me")
+  },
+
+  personal(): Promise<PersonalData> {
+    return request("/me/personal")
+  },
+
+  savePersonal(data: PersonalData): Promise<PersonalData> {
+    return request("/me/personal", { method: "PUT", body: JSON.stringify(data) })
   },
 
   users(): Promise<{ users: ManagedUser[] }> {

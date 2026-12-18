@@ -1227,3 +1227,25 @@ describe("monthly score quota", () => {
     }
   })
 })
+
+describe("personal data", () => {
+  it("stores the master's contacts, trimmed, and keeps them from other users", async () => {
+    expect((await call("/api/me/personal")).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
+
+    const saved = await call("/api/me/personal", {
+      method: "PUT",
+      body: JSON.stringify({ email: "  leo@example.com ", phone: "+49 123", github: 42, extra: "x" }),
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body).toEqual({ email: "leo@example.com", linkedin: "", phone: "+49 123", github: "" })
+    expect((await call("/api/me/personal")).body).toEqual(saved.body)
+
+    const bad = await call("/api/me/personal", { method: "PUT", body: JSON.stringify([1]) })
+    expect(bad.status).toBe(400)
+
+    const created = await call("/api/users", { method: "POST", body: JSON.stringify({ name: "Лена" }) })
+    const token = created.body.user.token as string
+    expect((await call("/api/me/personal", { token })).status).toBe(403)
+    expect((await call("/api/me/personal", { token, method: "PUT", body: "{}" })).status).toBe(403)
+  })
+})
