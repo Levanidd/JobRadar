@@ -1088,12 +1088,17 @@ button:disabled {
   gap: 8px;
 }
 
-/* Copy buttons for the master's contacts, left of a job's actions. */
+/* Copy buttons for the master's contacts, pinned to the right edge of a job's actions. */
 .copy-contacts {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-right: 4px;
+  margin-left: auto;
+}
+
+/* After "Clear the applied mark", which already takes the free space. */
+.btn-link + .copy-contacts {
+  margin-left: 8px;
 }
 
 .icon-btn.copy-contact {
