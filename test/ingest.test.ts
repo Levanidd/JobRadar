@@ -1265,6 +1265,48 @@ describe("markMissingClosed", () => {
     )
     expect(verdict?.status).toBe("applied")
   })
+
+  it("keeps one row in Applied when the primary and then each heir close in turn", async () => {
+    const company = await addSource()
+    await upsertJobs(env, company, [job({ url: "https://boards.greenhouse.io/acme/jobs/1" })], new Set())
+    const all = await addSource({ kind: "query", provider: "arbeitnow", token: "*", label: "Arbeitnow · all" })
+    await upsertJobs(env, all, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+    const product = await addSource({ kind: "query", provider: "arbeitnow", token: "product", label: "Arbeitnow product" })
+    await upsertJobs(env, product, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+
+    const primary = await one<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of IS NULL`)
+    const ids = (await rows<{ id: string }>(env, `SELECT id FROM jobs`)).map((row) => row.id)
+    expect(ids).toHaveLength(3)
+    for (const id of ids) {
+      await env.DB.prepare(
+        `INSERT INTO user_jobs (user_id, job_id, status, applied_at) VALUES (?, ?, 'applied', '2026-11-13 14:41:02')`,
+      )
+        .bind(TEST_USER_ID, id)
+        .run()
+    }
+    await env.DB.prepare(`UPDATE jobs SET last_seen_at = '2026-10-01 00:00:00' WHERE id = ?`).bind(primary!.id).run()
+    await markMissingClosed(env, company, "2099-01-01 00:00:00")
+
+    // Then both board listings drop out, one after the other.
+    for (const source of [all, product]) {
+      await env.DB.prepare(
+        `UPDATE jobs SET last_seen_at = '2026-10-01 00:00:00', first_seen_at = '2026-09-01 00:00:00' WHERE source_id = ?`,
+      )
+        .bind(source.id)
+        .run()
+      await markMissingClosed(env, source, "2099-01-01 00:00:00")
+    }
+
+    const shown = await rows<{ id: string }>(
+      env,
+      `SELECT j.id FROM jobs j JOIN user_jobs uj ON uj.job_id = j.id
+       WHERE uj.user_id = ? AND uj.applied_at IS NOT NULL AND j.duplicate_of IS NULL`,
+      TEST_USER_ID,
+    )
+    expect(shown).toHaveLength(1)
+    const linked = await rows<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of = ?`, shown[0].id)
+    expect(linked).toHaveLength(2)
+  })
 })
 
 describe("archiveStaleSearchBoardJobs", () => {
