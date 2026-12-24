@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { archiveStaleSearchBoardJobs, markMissingClosed, prefilterAndScore, reapplyPrefilter, upsertJobs } from "../src/ingest"
+import { inheritUserJobs } from "../src/ingest/upsert"
 import { backfillJobTexts } from "../src/job-text"
 import type { RawJob, SourceRow } from "../src/types"
 import { TEST_USER_ID, one, rows, testEnv, type TestEnv } from "./helpers/d1"
@@ -627,6 +628,34 @@ describe("upsertJobs", () => {
     expect(stored[0]).toMatchObject({ url: "https://acme.example/jobs/1", duplicate_of: null })
     expect(stored[1]).toMatchObject({ url: "https://other.example/7" })
     expect(stored[1].duplicate_of).toBeTruthy()
+  })
+})
+
+describe("inheritUserJobs", () => {
+  it("does not copy a bare prefilter park, but keeps one a person marked", async () => {
+    const source = await addSource()
+    await upsertJobs(
+      env,
+      source,
+      [
+        job({ externalId: "a", title: "Backend Engineer", url: "https://acme.example/a" }),
+        job({ externalId: "b", title: "Data Engineer", location: "Hamburg", url: "https://acme.example/b" }),
+      ],
+      new Set(),
+    )
+    const [a, b] = (await rows<{ id: string }>(env, `SELECT id FROM jobs ORDER BY url`)).map((row) => row.id)
+    await env.DB.prepare(
+      `INSERT INTO user_jobs (user_id, job_id, status, score, score_reason, flags) VALUES (?, ?, 'off_profile', 0, 'prefilter', '[]')`,
+    )
+      .bind(TEST_USER_ID, a)
+      .run()
+
+    await inheritUserJobs(env, a, b).run()
+    expect(await rows(env, `SELECT job_id FROM user_jobs WHERE job_id = ?`, b)).toEqual([])
+
+    await env.DB.prepare(`UPDATE user_jobs SET viewed_at = datetime('now') WHERE job_id = ?`).bind(a).run()
+    await inheritUserJobs(env, a, b).run()
+    expect(await one(env, `SELECT status FROM user_jobs WHERE job_id = ?`, b)).toMatchObject({ status: "off_profile" })
   })
 })
 
