@@ -47,15 +47,24 @@ function compareListings(
 export async function releaseClosedPrimaries(env: Bindings, sourceId: number | null = null): Promise<string[]> {
   const promoted: string[] = []
   for (;;) {
-    const parents = await env.DB.prepare(
-      `SELECT p.id, p.first_seen_at FROM jobs p
-       WHERE p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
-         AND (? IS NULL OR p.source_id = ?)
-         AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
-       LIMIT 40`,
-    )
-      .bind(sourceId, sourceId)
-      .all<{ id: string; first_seen_at: string }>()
+    // "? IS NULL OR source_id = ?" kept SQLite off the source index, so every
+    // board run walked all closed jobs (230k rows) and helped push D1 into
+    // "overloaded". One board gets its own query on idx_jobs_source_closed.
+    const parents = await (
+      sourceId === null
+        ? env.DB.prepare(
+            `SELECT p.id, p.first_seen_at FROM jobs p
+             WHERE p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
+               AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
+             LIMIT 40`,
+          )
+        : env.DB.prepare(
+            `SELECT p.id, p.first_seen_at FROM jobs p INDEXED BY idx_jobs_source_closed
+             WHERE p.source_id = ? AND p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
+               AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
+             LIMIT 40`,
+          ).bind(sourceId)
+    ).all<{ id: string; first_seen_at: string }>()
     if (parents.results.length === 0) break
     const parentIds = parents.results.map((row) => row.id)
     const parentSeen = new Map(parents.results.map((row) => [row.id, row.first_seen_at]))

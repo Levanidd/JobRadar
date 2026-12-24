@@ -5,7 +5,8 @@ import worker from "../src/index"
 import { pickSources, upsertJobs, type SourcePolicy } from "../src/ingest"
 import { dueSlot, maybeAutoRun, sanitizeTimes, saveSchedule } from "../src/schedule"
 import type { RawJob, SourceRow } from "../src/types"
-import { one, testEnv, type TestEnv } from "./helpers/d1"
+import { DEFAULT_PREFILTER, passesPrefilter } from "../src/prefilter"
+import { TEST_USER_ID, one, testEnv, type TestEnv } from "./helpers/d1"
 
 let env: TestEnv
 
@@ -57,7 +58,11 @@ async function seedJob(over: Partial<RawJob> = {}, sourceOver: Partial<SourceRow
     ],
     new Set(),
   )
-  const job = await one<{ id: string }>(env, `SELECT id FROM jobs LIMIT 1`)
+  const job = await one<{ id: string; title: string }>(env, `SELECT id, title FROM jobs LIMIT 1`)
+  // What the scoring pass's prefilter walk does: a passing title gets an empty row, which lists it.
+  if (passesPrefilter(job!.title, DEFAULT_PREFILTER)) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO user_jobs (user_id, job_id) VALUES (?, ?)`).bind(TEST_USER_ID, job!.id).run()
+  }
   return job!.id
 }
 
@@ -159,6 +164,39 @@ describe("sources", () => {
 })
 
 describe("jobs", () => {
+  it("shows a dropped title only when asked, computed as off_profile", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    expect(await one(env, `SELECT job_id FROM user_jobs WHERE job_id = ?`, id)).toBeNull()
+
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+    const any = await call("/api/jobs?status=any")
+    expect(any.body.jobs).toHaveLength(1)
+    expect(any.body.jobs[0]).toMatchObject({ id, status: "off_profile", score: null })
+    expect(any.body.jobs[0]).not.toHaveProperty("has_row")
+    const pile = await call("/api/jobs?status=off_profile")
+    expect(pile.body.jobs.map((job: { id: string }) => job.id)).toEqual([id])
+
+    const detail = await call(`/api/jobs/${id}`)
+    expect(detail.body.job).toMatchObject({ status: "off_profile" })
+  })
+
+  it("parks a dropped title's new row when a person marks it, so it is not queued", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ viewed: true }) })
+    expect(await one(env, `SELECT status, score FROM user_jobs WHERE job_id = ?`, id)).toMatchObject({
+      status: "off_profile",
+      score: 0,
+    })
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+  })
+
+  it("leaves a fresh passing title out of the off_profile pile", async () => {
+    const id = await seedJob()
+    await env.DB.prepare(`DELETE FROM user_jobs WHERE job_id = ?`).bind(id).run()
+    expect((await call("/api/jobs?status=off_profile")).body.jobs).toEqual([])
+    expect((await call("/api/jobs?status=any")).body.jobs[0]).toMatchObject({ id, status: "new" })
+  })
+
   it("lists a job with its source label and tier", async () => {
     await seedJob()
     const res = await call("/api/jobs")
@@ -732,7 +770,8 @@ describe("profile", () => {
     })
     expect(saved.body.prefilter).toEqual({ keep: ["Product Manager"], drop: ["Werkstudent"] })
     expect(saved.body.blacklist).toEqual([{ company_key: "acme", company: "Acme GmbH" }])
-    expect(saved.body.applied).toEqual({ dropped: 1, restored: 0 })
+    // The dropped title never had a row, so there is nothing to drop.
+    expect(saved.body.applied).toEqual({ dropped: 0, restored: 0 })
 
     const loaded = await call("/api/profile")
     expect(loaded.body).toMatchObject({ content: "senior pm" })
@@ -1186,5 +1225,27 @@ describe("monthly score quota", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe("personal data", () => {
+  it("stores the master's contacts, trimmed, and keeps them from other users", async () => {
+    expect((await call("/api/me/personal")).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
+
+    const saved = await call("/api/me/personal", {
+      method: "PUT",
+      body: JSON.stringify({ email: "  leo@example.com ", phone: "+49 123", github: 42, extra: "x" }),
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body).toEqual({ email: "leo@example.com", linkedin: "", phone: "+49 123", github: "" })
+    expect((await call("/api/me/personal")).body).toEqual(saved.body)
+
+    const bad = await call("/api/me/personal", { method: "PUT", body: JSON.stringify([1]) })
+    expect(bad.status).toBe(400)
+
+    const created = await call("/api/users", { method: "POST", body: JSON.stringify({ name: "Лена" }) })
+    const token = created.body.user.token as string
+    expect((await call("/api/me/personal", { token })).status).toBe(403)
+    expect((await call("/api/me/personal", { token, method: "PUT", body: "{}" })).status).toBe(403)
   })
 })

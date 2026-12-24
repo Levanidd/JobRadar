@@ -162,6 +162,23 @@
   color: var(--tx-2);
 }
 
+.set-personal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .set-personal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.set-push-left {
+  margin-right: auto;
+  align-self: center;
+}
+
 .set-grow {
   flex: 1 1 260px;
 }

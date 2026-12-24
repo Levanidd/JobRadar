@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { archiveStaleSearchBoardJobs, markMissingClosed, prefilterAndScore, upsertJobs } from "../src/ingest"
+import { archiveStaleSearchBoardJobs, markMissingClosed, prefilterAndScore, reapplyPrefilter, upsertJobs } from "../src/ingest"
 import { backfillJobTexts } from "../src/job-text"
 import type { RawJob, SourceRow } from "../src/types"
 import { TEST_USER_ID, one, rows, testEnv, type TestEnv } from "./helpers/d1"
@@ -631,17 +631,14 @@ describe("upsertJobs", () => {
 })
 
 describe("prefilterAndScore", () => {
-  it("parks titles the prefilter rejects without dropping descriptions", async () => {
+  it("stores no row for a title the prefilter rejects and keeps its description", async () => {
     const source = await addSource()
     await upsertJobs(env, source, [job({ title: "Backend Engineer" })], new Set())
 
     const step = await prefilterAndScore(env, TEST_USER_ID)
     expect(step.scored).toBe(0)
-    expect(await one(env, `SELECT status, score, score_reason FROM user_jobs WHERE user_id = ?`, TEST_USER_ID)).toMatchObject({
-      status: "off_profile",
-      score: 0,
-      score_reason: "prefilter",
-    })
+    // A dropped title keeps no row at all: at many users that pile is what fills the database.
+    expect(await rows(env, `SELECT job_id FROM user_jobs WHERE user_id = ?`, TEST_USER_ID)).toEqual([])
     expect(await one(env, `SELECT description FROM job_texts`)).toMatchObject({
       description: "Build payments products.",
     })
@@ -805,6 +802,94 @@ describe("prefilterAndScore", () => {
       TEST_USER_ID,
     )
     expect(stored?.notified_at).not.toBeNull()
+  })
+
+  it("walks each new posting once and gives only passing titles a row", async () => {
+    const source = await addSource()
+    await upsertJobs(
+      env,
+      source,
+      [
+        job({ externalId: "pm", url: "https://acme.example/pm" }),
+        job({ externalId: "be", title: "Backend Engineer", url: "https://acme.example/be" }),
+      ],
+      new Set(),
+    )
+    await prefilterAndScore(env, TEST_USER_ID)
+    const firstCursor = await one<{ prefilter_rowid: number }>(
+      env,
+      `SELECT prefilter_rowid FROM user_profiles WHERE user_id = ?`,
+      TEST_USER_ID,
+    )
+    expect(firstCursor?.prefilter_rowid).toBe(2)
+    expect(
+      await rows(env, `SELECT j.title FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id WHERE uj.user_id = ?`, TEST_USER_ID),
+    ).toEqual([{ title: "Senior Product Manager" }])
+
+    // A later posting is picked up on the next pass; the earlier ones are not read again.
+    await upsertJobs(env, source, [job({ externalId: "po", title: "Product Owner", url: "https://acme.example/po" })], new Set())
+    await prefilterAndScore(env, TEST_USER_ID)
+    expect(await one(env, `SELECT prefilter_rowid FROM user_profiles WHERE user_id = ?`, TEST_USER_ID)).toMatchObject({
+      prefilter_rowid: 3,
+    })
+    const titles = await rows<{ title: string }>(
+      env,
+      `SELECT j.title FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id WHERE uj.user_id = ? ORDER BY j.title`,
+      TEST_USER_ID,
+    )
+    expect(titles.map((row) => row.title)).toEqual(["Product Owner", "Senior Product Manager"])
+  })
+
+  it("deletes a bare row when its title falls out of the prefilter, and parks a marked one", async () => {
+    const source = await addSource()
+    await upsertJobs(
+      env,
+      source,
+      [
+        job({ externalId: "bare", title: "Product Owner", url: "https://acme.example/bare" }),
+        job({ externalId: "seen", title: "Product Owner II", url: "https://acme.example/seen" }),
+      ],
+      new Set(),
+    )
+    await prefilterAndScore(env, TEST_USER_ID)
+    await env.DB.prepare(
+      `UPDATE user_jobs SET viewed_at = datetime('now')
+       WHERE job_id = (SELECT id FROM jobs WHERE url = 'https://acme.example/seen')`,
+    ).run()
+    await env.DB.prepare(`UPDATE user_profiles SET prefilter_keep = ? WHERE user_id = ?`)
+      .bind(JSON.stringify(["product manager"]), TEST_USER_ID)
+      .run()
+
+    expect(await reapplyPrefilter(env, TEST_USER_ID)).toEqual({ dropped: 2, restored: 0 })
+    expect(
+      await rows(
+        env,
+        `SELECT j.url, uj.status FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id WHERE uj.user_id = ?`,
+        TEST_USER_ID,
+      ),
+    ).toEqual([{ url: "https://acme.example/seen", status: "off_profile" }])
+  })
+
+  it("gives a cold source's dropped titles no row either", async () => {
+    const source = await addSource()
+    await upsertJobs(
+      env,
+      source,
+      [
+        job({ externalId: "pm", url: "https://acme.example/pm" }),
+        job({ externalId: "be", title: "Backend Engineer", url: "https://acme.example/be" }),
+      ],
+      new Set(),
+    )
+    await prefilterAndScore(env, TEST_USER_ID)
+    const stored = await rows<{ title: string; notified_at: string | null }>(
+      env,
+      `SELECT j.title, uj.notified_at FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id WHERE uj.user_id = ?`,
+      TEST_USER_ID,
+    )
+    expect(stored).toHaveLength(1)
+    expect(stored[0].title).toBe("Senior Product Manager")
+    expect(stored[0].notified_at).not.toBeNull()
   })
 
   it("ignores blacklisted companies already sitting in the queue", async () => {
@@ -1337,5 +1422,45 @@ describe("archiveStaleSearchBoardJobs", () => {
     expect(await one(env, `SELECT url FROM archive_jobs`)).toMatchObject({
       url: "https://himalayas.app/jobs/gone",
     })
+  })
+})
+
+describe("unlinkDedupBatch", () => {
+  it("gives a freed copy a fresh row and puts it back in the score window", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, first_seen_at, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, '2026-01-01 00:00:00', ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "London", "https://acme.example/c", "parent").run()
+    await env.DB.prepare(`INSERT INTO user_jobs (user_id, job_id, status, score) VALUES (?, 'parent', 'new', 70)`)
+      .bind(TEST_USER_ID)
+      .run()
+
+    const result = await unlinkDedupBatch(env, 0, 50)
+    expect(result.unlinked).toBe(1)
+
+    const child = await one<{ duplicate_of: string | null; first_seen_at: string }>(
+      env,
+      `SELECT duplicate_of, first_seen_at FROM jobs WHERE id = 'child'`,
+    )
+    expect(child?.duplicate_of).toBeNull()
+    expect((child?.first_seen_at ?? "") > "2026-01-01 00:00:00").toBe(true)
+    const row = await one<{ status: string; score: number | null }>(
+      env,
+      `SELECT status, score FROM user_jobs WHERE user_id = ? AND job_id = 'child'`,
+      TEST_USER_ID,
+    )
+    expect(row).toMatchObject({ status: "new", score: null })
+  })
+
+  it("keeps Berlin and Berlin, Germany linked", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin, Germany", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "Berlin", "https://acme.example/c", "parent").run()
+    expect((await unlinkDedupBatch(env, 0, 50)).unlinked).toBe(0)
   })
 })

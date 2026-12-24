@@ -475,10 +475,17 @@ export function parsePlaces(location: string | null | undefined): PlaceSet {
   return { cities, countries, broad: found.broad }
 }
 
-/** Sorted city and country tokens. Broad words such as "remote" are not part of the key. */
+/**
+ * Sorted city and country tokens. Broad words such as "remote" are not part of the key.
+ * A country that only repeats where a named city already is adds nothing, so
+ * "Berlin" and "Berlin, Germany" give the same key.
+ */
 export function locationKey(location: string | null | undefined): string {
   const place = parsePlaces(location)
-  return [...place.cities, ...place.countries].sort().join("+")
+  const countries = place.countries.filter(
+    (country) => !place.cities.some((city) => cityInCountry(city, country)),
+  )
+  return [...place.cities, ...countries].sort().join("+")
 }
 
 export function placeCount(location: string | null | undefined): number {

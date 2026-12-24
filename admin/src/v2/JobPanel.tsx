@@ -6,6 +6,7 @@ import { formatSalary } from "../components/common"
 import { statusLabel } from "../components/job-status"
 import { useT } from "../i18n"
 import type { InterviewStage, Job, JobDuplicate, JobStatus } from "../types"
+import { CopyContacts } from "./CopyContacts"
 import { parseClaudeComment, type CommentMessage, type CommentPart } from "./claude-comment"
 import { CompanyMark, Icon, Score, flagLabels, repostLabel, shortDate } from "./ui"
 
@@ -724,6 +725,7 @@ export function JobPanel({
                 <button type="button" className="btn-link" style={{ marginLeft: "auto" }} onClick={clearApplied}>
                   {t("Clear the applied mark")}
                 </button>
+                <CopyContacts />
               </div>
             ) : (
               <div className="section" style={{ gap: 10, marginTop: 6 }}>
@@ -755,6 +757,7 @@ export function JobPanel({
                       {t("Open CV")}
                     </a>
                   ) : null}
+                  <CopyContacts />
                 </div>
               </div>
             )}

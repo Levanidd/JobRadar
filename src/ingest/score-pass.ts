@@ -42,8 +42,11 @@ async function scoreWindowDays(env: Bindings, userId: number): Promise<number> {
 
 async function freshScoringClaims(env: Bindings, userId: number): Promise<number> {
   const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM user_jobs
-     WHERE user_id = ? AND scoring_claimed_at IS NOT NULL
+    // scoring_claim_id is set and cleared together with scoring_claimed_at, and
+    // only it has a partial index. Filtering on the timestamp alone read every
+    // row the person has (230k, 1.4s) on each scoring pass.
+    `SELECT COUNT(*) AS n FROM user_jobs INDEXED BY idx_user_jobs_claim
+     WHERE user_id = ? AND scoring_claim_id IS NOT NULL
        AND scoring_claimed_at >= datetime('now', ?)`,
   )
     .bind(userId, CLAIM_TTL)
@@ -63,16 +66,93 @@ type Candidate = {
   flags: string | null
 }
 
-function parkOffProfile(env: Bindings, userId: number, ids: string[]): D1PreparedStatement[] {
-  return chunk(ids, 40).map((part) =>
+/** A row that carries nothing a person did, so dropping it loses nothing. */
+const UNMARKED = `applied_at IS NULL AND interviewed_at IS NULL AND viewed_at IS NULL AND later_at IS NULL
+  AND TRIM(COALESCE(notes, '')) = '' AND TRIM(COALESCE(cv_url, '')) = ''
+  AND TRIM(COALESCE(claude_comment, '')) = ''
+  AND COALESCE(flags, '') NOT LIKE '%"repost_of"%'
+  AND status IN ('new', 'notified', 'off_profile')`
+
+/**
+ * A title the prefilter drops keeps no row: a bare row is deleted, and only a
+ * row a person marked (viewed, note, repost, ...) stays, parked as off_profile.
+ * Nothing here inserts, so a job without a row stays without one.
+ */
+function dropByTitle(env: Bindings, userId: number, ids: string[]): D1PreparedStatement[] {
+  return chunk(ids, 40).flatMap((part) => [
     env.DB.prepare(
-      `INSERT INTO user_jobs (user_id, job_id, status, score, score_reason, flags)
-       SELECT ?, id, 'off_profile', 0, 'prefilter', '[]' FROM jobs WHERE id IN (${placeholders(part.length)})
-       ON CONFLICT(user_id, job_id) DO UPDATE SET
-         status = 'off_profile', score = 0, score_reason = 'prefilter',
-         flags = CASE WHEN COALESCE(user_jobs.flags, '') LIKE '%"repost_of"%' THEN user_jobs.flags ELSE '[]' END`,
+      `DELETE FROM user_jobs WHERE user_id = ? AND job_id IN (${placeholders(part.length)}) AND ${UNMARKED}`,
     ).bind(userId, ...part),
-  )
+    env.DB.prepare(
+      `UPDATE user_jobs SET status = 'off_profile', score = 0, score_reason = 'prefilter',
+         flags = CASE WHEN COALESCE(flags, '') LIKE '%"repost_of"%' THEN flags ELSE '[]' END
+       WHERE user_id = ? AND job_id IN (${placeholders(part.length)})
+         AND applied_at IS NULL AND status NOT IN ('applied', 'interview', 'rejected', 'saved', 'ignored')`,
+    ).bind(userId, ...part),
+  ])
+}
+
+const WALK_PAGE = 500
+/** Pages one pass may walk. The rest waits for the next pass, so one pass stays short. */
+const WALK_PAGES = 10
+
+/**
+ * Gives every new posting whose title passes this person's prefilter an empty
+ * user_jobs row, which is what queues it for scoring and shows it in the list.
+ * Titles that fail get nothing. user_profiles.prefilter_rowid remembers how far
+ * down jobs this has looked, so no posting is read twice. A copy gets no row of
+ * its own: when it takes over the opening it inherits the primary's row, and it
+ * lands in dedup_released, which scores by id. Returns true once caught up.
+ */
+async function walkPrefilter(
+  env: Bindings,
+  userId: number,
+  rules: Awaited<ReturnType<typeof resolveUserPrefilter>>,
+  windowDays: number,
+): Promise<boolean> {
+  const stored = await env.DB.prepare(`SELECT prefilter_rowid FROM user_profiles WHERE user_id = ?`)
+    .bind(userId)
+    .first<{ prefilter_rowid: number | null }>()
+  let after: number | null = stored?.prefilter_rowid ?? null
+  if (after === null) {
+    // First walk for this person: start where the scoring window starts.
+    // Older postings were judged before the cursor existed, or are too old to score.
+    // Reads every older rowid once (about 210k on Dec 2026 data), then never again.
+    const start = await env.DB.prepare(
+      `SELECT COALESCE(
+         (SELECT MIN(rowid) - 1 FROM jobs WHERE first_seen_at >= datetime('now', ?)),
+         (SELECT COALESCE(MAX(rowid), 0) FROM jobs)
+       ) AS r`,
+    )
+      .bind(`-${windowDays} days`)
+      .first<{ r: number }>()
+    after = Number(start?.r ?? 0)
+  }
+  let cursor: number = after
+  for (let page = 0; page < WALK_PAGES; page += 1) {
+    const rows: D1Result<{ rid: number; id: string; title: string; closed_at: string | null; duplicate_of: string | null }> = await env.DB.prepare(
+      `SELECT rowid AS rid, id, title, closed_at, duplicate_of FROM jobs WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+    )
+      .bind(cursor, WALK_PAGE)
+      .all<{ rid: number; id: string; title: string; closed_at: string | null; duplicate_of: string | null }>()
+    const found = rows.results
+    const passing = found
+      .filter((row) => !row.closed_at && !row.duplicate_of && passesPrefilter(row.title, rules))
+      .map((row) => row.id)
+    const next: number = found.length > 0 ? found[found.length - 1].rid : cursor
+    await runBatch(env, [
+      ...chunk(passing, 100).map((part) =>
+        env.DB.prepare(`INSERT OR IGNORE INTO user_jobs (user_id, job_id) SELECT ?, value FROM json_each(?)`).bind(
+          userId,
+          JSON.stringify(part),
+        ),
+      ),
+      env.DB.prepare(`UPDATE user_profiles SET prefilter_rowid = ? WHERE user_id = ?`).bind(next, userId),
+    ])
+    cursor = next
+    if (found.length < WALK_PAGE) return true
+  }
+  return false
 }
 
 function verdictUpdate(env: Bindings, userId: number, id: string, verdict: Verdict): D1PreparedStatement {
@@ -162,39 +242,48 @@ export async function prefilterAndScore(
   userId: number,
   limit?: number,
   usage: UsageContext = { kind: "score", userId, trigger: "manual" },
-  options: { includeOld?: boolean; onlyIds?: string[] } = {},
+  options: { includeOld?: boolean; onlyIds?: string[]; sourceId?: number } = {},
 ): Promise<ScorePass> {
   const blocked = await excludeBlockedCompaniesForUser(env, userId, "j.company_key")
   const windowDays = await scoreWindowDays(env, userId)
+  const rules = await resolveUserPrefilter(env, userId)
+  const walked = await walkPrefilter(env, userId, rules, windowDays)
+  // The walk starts at the scoring window. Asking for older postings checks the
+  // open ones once more, which gives the passing titles their rows.
+  if (options.includeOld && !options.onlyIds) await reapplyPrefilter(env, userId)
 
   const open = await env.DB.prepare(
     `SELECT j.id, j.company, j.company_key, j.title, j.location, j.url, j.dedup_key, uj.flags,
             ${NO_TEXT} AS no_text
-     FROM jobs j INDEXED BY idx_jobs_live
+     FROM jobs j INDEXED BY ${options.sourceId !== undefined ? "idx_jobs_open_source" : "idx_jobs_live"}
      ${JOB_TEXT_JOIN}
      LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
      WHERE j.closed_at IS NULL AND j.duplicate_of IS NULL AND uj.score IS NULL
+       AND (uj.job_id IS NOT NULL OR ? = 1)
        AND COALESCE(uj.status, 'new') NOT IN ('ignored', 'rejected', 'off_profile')
        AND (uj.scoring_claimed_at IS NULL OR uj.scoring_claimed_at < datetime('now', ?))
        AND COALESCE(uj.scoring_attempts, 0) < 3
        AND (? = 1 OR j.first_seen_at >= datetime('now', ?))
        AND (${options.onlyIds ? "j.id IN (SELECT value FROM json_each(?))" : "1=1"})
+       AND (${options.sourceId !== undefined ? "j.source_id = ?" : "1=1"})
        AND ${blocked.sql}
      ORDER BY j.first_seen_at
      LIMIT ?`,
   )
     .bind(
       userId,
+      // Explicit ids may have no row yet: the person asked for exactly these.
+      options.onlyIds ? 1 : 0,
       CLAIM_TTL,
       options.includeOld || options.onlyIds ? 1 : 0,
       `-${windowDays} days`,
       ...(options.onlyIds ? [JSON.stringify(options.onlyIds)] : []),
+      ...(options.sourceId !== undefined ? [options.sourceId] : []),
       ...blocked.binds,
       CANDIDATE_WINDOW,
     )
     .all<Candidate>()
 
-  const rules = await resolveUserPrefilter(env, userId)
   const candidates: Candidate[] = []
   const dropIds: string[] = []
   const repostIds: string[] = []
@@ -211,7 +300,7 @@ export async function prefilterAndScore(
   }
 
   await runBatch(env, [
-    ...parkOffProfile(env, userId, dropIds),
+    ...dropByTitle(env, userId, dropIds),
     ...chunk(repostIds, 40).map((part) =>
       env.DB.prepare(
         `UPDATE user_jobs SET status = 'off_profile'
@@ -421,7 +510,8 @@ export async function prefilterAndScore(
       .run()
     throw error
   }
-  await bootstrapColdSources(env, userId)
+  // A cold source is marked delivered on the rows the walk created, so wait until it has seen them all.
+  if (walked) await bootstrapColdSources(env, userId)
 
   const pending = await freshScoringClaims(env, userId)
   const resolved = dropIds.length + inherited.length + scores.length
@@ -433,6 +523,7 @@ export async function prefilterAndScore(
       skipped > 0 ||
       (remaining > 0 && scores.length > 0) ||
       (open.results.length === CANDIDATE_WINDOW && resolved > 0) ||
+      !walked ||
       pending > 0,
     ...(idle ? { idle: true } : {}),
     limited: allowance !== null && toScore.length > allowance,
@@ -455,16 +546,15 @@ async function bootstrapColdSources(env: Bindings, userId: number): Promise<void
   await runBatch(
     env,
     cold.results.flatMap((source) => [
+      // Only rows the prefilter walk created: a dropped title gets no row here either.
       env.DB.prepare(
-        `INSERT INTO user_jobs (user_id, job_id, status, notified_at)
-         SELECT ?, j.id, COALESCE(uj.status, 'new'), datetime('now')
-         FROM jobs j INDEXED BY idx_jobs_source_seen
-         LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
-         WHERE j.source_id = ? AND j.duplicate_of IS NULL
-           AND COALESCE(uj.status, 'new') = 'new' AND uj.notified_at IS NULL
-         ON CONFLICT(user_id, job_id) DO UPDATE SET
-           notified_at = COALESCE(user_jobs.notified_at, excluded.notified_at)`,
-      ).bind(userId, userId, source.id),
+        `UPDATE user_jobs SET notified_at = datetime('now')
+         WHERE user_id = ? AND notified_at IS NULL AND COALESCE(status, 'new') = 'new'
+           AND job_id IN (
+             SELECT j.id FROM jobs j INDEXED BY idx_jobs_source_seen
+             WHERE j.source_id = ? AND j.duplicate_of IS NULL
+           )`,
+      ).bind(userId, source.id),
       env.DB.prepare(`UPDATE sources SET bootstrapped = 1 WHERE id = ?`).bind(source.id),
     ]),
   )
@@ -485,7 +575,8 @@ export async function reapplyPrefilter(
   let afterId = ""
   for (;;) {
     const rows = await env.DB.prepare(
-      `SELECT j.id, j.title, j.first_seen_at, COALESCE(uj.status, 'new') AS status
+      `SELECT j.id, j.title, j.first_seen_at, COALESCE(uj.status, 'new') AS status,
+              (uj.job_id IS NOT NULL) AS has_row
        FROM jobs j INDEXED BY idx_jobs_live
        LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
        WHERE j.closed_at IS NULL AND j.duplicate_of IS NULL
@@ -495,12 +586,13 @@ export async function reapplyPrefilter(
        LIMIT 500`,
     )
       .bind(userId, seen, seen, afterId)
-      .all<{ id: string; title: string; first_seen_at: string; status: string }>()
+      .all<{ id: string; title: string; first_seen_at: string; status: string; has_row: number }>()
     if (rows.results.length === 0) break
     for (const row of rows.results) {
       const pass = passesPrefilter(row.title, rules)
-      if (!pass && row.status !== "off_profile") drop.push(row.id)
-      else if (pass && row.status === "off_profile") restore.push(row.id)
+      // A dropped title without a row is already where it belongs: nowhere.
+      if (!pass && row.has_row && row.status !== "off_profile") drop.push(row.id)
+      else if (pass && (row.status === "off_profile" || !row.has_row)) restore.push(row.id)
     }
     const last = rows.results[rows.results.length - 1]
     seen = last.first_seen_at
@@ -509,7 +601,7 @@ export async function reapplyPrefilter(
   }
 
   await runBatch(env, [
-    ...parkOffProfile(env, userId, drop),
+    ...dropByTitle(env, userId, drop),
     ...chunk(restore, 40).map((part) =>
       env.DB.prepare(
         `INSERT INTO user_jobs (user_id, job_id, status, score, score_reason, flags)
