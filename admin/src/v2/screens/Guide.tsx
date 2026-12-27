@@ -4,7 +4,7 @@ import { useApp } from "../../app-context"
 import { useT } from "../../i18n"
 import type { Screen } from "../Sidebar"
 import "../guide.css"
-import { AppliedIllo, CardIllo, FeedIllo, LabIllo, ProfileIllo, RunIllo, SourcesIllo } from "./guide/Illustrations"
+import { AiIllo, AppliedIllo, CardIllo, FeedIllo, LabIllo, ProfileIllo, RunIllo, SourcesIllo } from "./guide/Illustrations"
 
 type Step = {
   /** Stable id: the section is `guide-<key>` and the contents link `#guide/<key>`. */
@@ -173,6 +173,30 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
       illo: <AppliedIllo />,
     },
     {
+      key: "ai",
+      short: t("Your AI"),
+      title: t("Connect your own AI"),
+      lead: tx("Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is in {profile} → “{card}”.", {
+        profile: go("profile", t("Profile")),
+        card: t("Your AI and JobRadar"),
+      }),
+      bullets: [
+        master
+          ? t("The master turns it on per person: Settings → Users → the MCP tick. Without it the connection is refused.")
+          : t("The master turns it on for you. Until then the card in Profile says so."),
+        t("Claude (web, desktop or phone): Settings → Connectors → Add custom connector, paste the link and press Connect."),
+        t("A JobRadar page opens: enter your JobRadar token and tick what the AI may do. The token stays with JobRadar."),
+        tx("Claude Code: {command}, then {mcp} to sign in.", {
+          command: <code>claude mcp add --transport http jobradar &lt;link&gt;</code>,
+          mcp: <code>/mcp</code>,
+        }),
+        t("ChatGPT, Cursor and other apps: add a remote MCP server with the same link; they sign in the same way."),
+        t("Then ask in the chat: “Show my best new jobs this week”, “Mark Acme as applied and add the screening on Friday”. The AI sees only your data and writes its own notes into Claude's comment, not into yours."),
+        tx("“{disconnect}” on the Profile card cuts an app off at once.", { disconnect: t("Disconnect") }),
+      ],
+      illo: <AiIllo />,
+    },
+    {
       key: "lab",
       master: true,
       short: t("Lab"),
@@ -189,7 +213,7 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
       illo: <LabIllo />,
     },
   ]
-  // Steps 3 and 7 are master screens that nobody else can open, so they are left out and the rest renumbered.
+  // Steps 3 and 8 are master screens that nobody else can open, so they are left out and the rest renumbered.
   const steps = all.filter((step) => master || !step.master)
 
   const [active, setActive] = useState(steps[0].key)
@@ -259,7 +283,7 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
         <h1 className="greeting">{t("How to use JobRadar")}</h1>
         <p className="guide-sub muted">
           {master
-            ? t("From the first run to comparing models. Steps 3 and 7 are for the master only; the rest is for everyone.")
+            ? t("From the first run to comparing models. Steps 3 and 8 are for the master only; the rest is for everyone.")
             : t("From the first run to applications and interviews.")}
         </p>
       </header>
