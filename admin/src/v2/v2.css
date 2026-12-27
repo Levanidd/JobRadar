@@ -1714,3 +1714,21 @@ button:disabled {
     padding: 20px 16px 4px;
   }
 }
+
+/* Profile: the person's own contacts for the copy buttons on a job. */
+.personal-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.personal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.personal-label {
+  font-size: 12px;
+  color: var(--tx-2);
+}

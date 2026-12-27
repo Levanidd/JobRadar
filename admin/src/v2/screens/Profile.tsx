@@ -4,6 +4,7 @@ import { api, type McpConnections } from "../../api"
 import { useAction, useApp, useLoader } from "../../app-context"
 import { useT } from "../../i18n"
 import type { BlacklistedCompany, PrefilterRules } from "../../types"
+import { PersonalCard } from "../PersonalCard"
 import { Icon, Skeletons } from "../ui"
 
 /** Safari only lets a click write to the clipboard synchronously, so the text has to be at hand already. */
@@ -469,6 +470,7 @@ export function Profile() {
               </p>
             )}
           </section>
+          <PersonalCard />
           <AiConnection />
         </aside>
       </div>

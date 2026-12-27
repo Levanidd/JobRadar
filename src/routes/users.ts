@@ -25,16 +25,12 @@ users.get("/api/me", async (c) => {
   return c.json({ ...user, score_quota: await loadScoreQuota(c.env, user.id) })
 })
 
-// Personal contacts for the copy buttons on a job. Master-only for now.
+// The caller's own contacts for the copy buttons on a job. Keyed by the token's user, so nobody reads anyone else's.
 users.get("/api/me/personal", async (c) => {
-  const denied = masterGuard(c)
-  if (denied) return denied
   return c.json(await readPersonal(c.env, c.get("user").id))
 })
 
 users.put("/api/me/personal", async (c) => {
-  const denied = masterGuard(c)
-  if (denied) return denied
   const body: unknown = await c.req.json().catch(() => null)
   if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "bad body" }, 400)
   return c.json(await writePersonal(c.env, c.get("user").id, body))

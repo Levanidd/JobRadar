@@ -1229,7 +1229,7 @@ describe("monthly score quota", () => {
 })
 
 describe("personal data", () => {
-  it("stores the master's contacts, trimmed, and keeps them from other users", async () => {
+  it("keeps each user's contacts their own, trimmed", async () => {
     expect((await call("/api/me/personal")).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
 
     const saved = await call("/api/me/personal", {
@@ -1243,9 +1243,13 @@ describe("personal data", () => {
     const bad = await call("/api/me/personal", { method: "PUT", body: JSON.stringify([1]) })
     expect(bad.status).toBe(400)
 
+    // Another user starts empty, keeps their own, and never sees the master's.
     const created = await call("/api/users", { method: "POST", body: JSON.stringify({ name: "Лена" }) })
     const token = created.body.user.token as string
-    expect((await call("/api/me/personal", { token })).status).toBe(403)
-    expect((await call("/api/me/personal", { token, method: "PUT", body: "{}" })).status).toBe(403)
+    expect((await call("/api/me/personal", { token })).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
+    const lena = await call("/api/me/personal", { token, method: "PUT", body: JSON.stringify({ email: "lena@example.com" }) })
+    expect(lena.status).toBe(200)
+    expect((await call("/api/me/personal", { token })).body.email).toBe("lena@example.com")
+    expect((await call("/api/me/personal")).body.email).toBe("leo@example.com")
   })
 })
