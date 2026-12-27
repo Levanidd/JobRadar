@@ -2,10 +2,12 @@ import { McpServer } from "@modelcontextprotocol/server"
 import * as z from "zod"
 
 import { companyKey } from "../company-key"
+import { loadCycleView } from "../cycle"
 import { message } from "../errors"
 import type { AuthUser, Bindings } from "../types"
 import { ApiError, type Api } from "./internal"
 import type { McpScope } from "./oauth"
+import { SCHEDULE_TIMEZONE, loadSchedule } from "../schedule"
 
 const INSTRUCTIONS = `JobRadar is the person's own job search: a shared catalog of postings with their private score (0-100), status, notes, interview stages and scoring profile.
 Every tool works only on the signed-in person's data.
@@ -18,6 +20,8 @@ const LIST_STATUSES = [...SETTABLE_STATUSES, "notified", "off_profile", "any"] a
 const SORTS = ["score", "posted", "added", "updated", "company", "title"] as const
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const DESCRIPTION_MAX = 20_000
+const SAVED_TEXT_MIN = 200
+const SAVED_TEXT_MAX = 40_000
 
 type Row = Record<string, unknown>
 
@@ -234,6 +238,35 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser, scopes: rea
     ({ days }) => guarded(() => api("GET", `/api/stats${query({ summary: 1, days })}`)),
   )
 
+  under("jobs:read").registerTool(
+    "get_run_status",
+    {
+      title: "Collection run status",
+      description:
+        "Whether JobRadar is collecting and scoring new postings right now, and when the automatic runs start. " +
+        "Postings found by a run still in progress may not be scored yet, so a review waits until running is false.",
+      inputSchema: z.object({}),
+      annotations: READ,
+    },
+    () =>
+      guarded(async () => {
+        const [cycle, schedule] = await Promise.all([loadCycleView(env), loadSchedule(env)])
+        return {
+          running: cycle.status === "running",
+          status: cycle.status,
+          phase: cycle.phase,
+          progress: { done: cycle.done, total: cycle.total },
+          found: cycle.found,
+          fresh: cycle.fresh,
+          scored: cycle.scored,
+          error: cycle.error,
+          updated_at: cycle.updated_at,
+          auto_runs: { enabled: schedule.enabled, times: schedule.times, timezone: SCHEDULE_TIMEZONE },
+          now: new Date().toISOString(),
+        }
+      }),
+  )
+
   under("profile:read").registerTool(
     "get_profile",
     {
@@ -358,6 +391,42 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser, scopes: rea
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     ({ id, stage_id }) => guarded(() => api("DELETE", `/api/jobs/${encodeURIComponent(id)}/stages/${stage_id}`)),
+  )
+
+  under("jobs:write").registerTool(
+    "save_job_description",
+    {
+      title: "Save a missing description",
+      description:
+        "Stores the full text of a posting that JobRadar has no description for (get_job shows employer_description null), " +
+        "for example after reading it on the employer's page. It never replaces a description that is already there. " +
+        "Give the complete posting text, all sections, in its original language; a paraphrase must say so in its first line.",
+      inputSchema: z.object({
+        id: z.string().min(1),
+        description: z.string().min(SAVED_TEXT_MIN).max(SAVED_TEXT_MAX),
+        source_url: z.string().url().optional().describe("The page the text was read from"),
+      }),
+      annotations: { ...WRITE, idempotentHint: true },
+    },
+    ({ id, description, source_url }) =>
+      guarded(async () => {
+        // Through the API first, so a posting this person cannot see is a 404 here too.
+        const job = await loadJob(id)
+        const text = description.trim()
+        if (text.length < SAVED_TEXT_MIN) throw new Error(`The description is shorter than ${SAVED_TEXT_MIN} characters`)
+        const body = source_url && !text.includes(source_url) ? `${text}\n\nSource: ${source_url}` : text
+        const result = await env.DB.prepare(
+          `INSERT INTO job_texts (job_id, description) VALUES (?, ?)
+           ON CONFLICT(job_id) DO UPDATE SET description = excluded.description, updated_at = datetime('now')
+           WHERE job_texts.description IS NULL OR trim(job_texts.description) = ''`,
+        )
+          .bind(String(job.id), body)
+          .run()
+        const saved = (result.meta?.changes ?? 0) > 0
+        return saved
+          ? { ok: true, saved: true }
+          : { ok: true, saved: false, reason: "JobRadar already has a description for this posting; it was kept." }
+      }),
   )
 
   under("jobs:write").registerTool(

@@ -1,8 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 
+import { api } from "../../api"
 import { useApp } from "../../app-context"
 import { useT } from "../../i18n"
+import { reviewTask } from "../review-task"
 import type { Screen } from "../Sidebar"
+import { Icon } from "../ui"
+import { copyText } from "./settings/format"
 import "../guide.css"
 import { AiIllo, AppliedIllo, CardIllo, FeedIllo, LabIllo, ProfileIllo, RunIllo, SourcesIllo } from "./guide/Illustrations"
 
@@ -39,8 +43,33 @@ function reducedMotion(): boolean {
 
 export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
   const t = useT()
-  const { me } = useApp()
+  const { me, notify } = useApp()
   const master = me?.role === "master"
+  // The MCP address is one for everyone: this same Worker, path /mcp.
+  const mcpLink = `${window.location.origin}/mcp`
+
+  // Loaded up front: Safari lets a click write to the clipboard only with the text already at hand.
+  const [profilePrompt, setProfilePrompt] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .profilePrompt()
+      .then((result) => live && setProfilePrompt(result.prompt ?? ""))
+      .catch(() => live && setProfilePrompt(""))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  async function copyReviewTask() {
+    if (profilePrompt === null) {
+      notify(t("Still loading, try again in a second"), "error")
+      return
+    }
+    if (await copyText(reviewTask(mcpLink, profilePrompt))) {
+      notify(t("Task copied. Paste it into a chat with your AI"), "ok")
+    } else notify(t("Clipboard unavailable"), "error")
+  }
 
   const go = (screen: Screen, label: string) => (
     <a
@@ -192,6 +221,17 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
         }),
         t("ChatGPT, Cursor and other apps: add a remote MCP server with the same link; they sign in the same way."),
         t("Then ask in the chat: “Show my best new jobs this week”, “Mark Acme as applied and add the screening on Friday”. The AI sees only your data and writes its own notes into Claude's comment, not into yours."),
+        <>
+          {tx("Create a job review task in your AI: “{copy}” copies a ready task. Paste it into a chat with your AI once. It asks whether to judge jobs by your JobRadar profile and, if the profile is empty, fills it in with you through a few questions. Then it reviews new jobs on a schedule: a verdict in Claude's comment, a CV for the best ones, the link on the company's site.", {
+            copy: t("Copy the review task"),
+          })}
+          <div style={{ marginTop: 8 }}>
+            <button type="button" className="btn btn-sm" onClick={() => void copyReviewTask()}>
+              <Icon name="copy" size={14} />
+              {t("Copy the review task")}
+            </button>
+          </div>
+        </>,
         tx("“{disconnect}” on the Profile card cuts an app off at once.", { disconnect: t("Disconnect") }),
       ],
       illo: <AiIllo />,

@@ -141,8 +141,10 @@ describe("MCP tools", () => {
       "delete_interview_stage",
       "get_job",
       "get_profile",
+      "get_run_status",
       "get_stats",
       "list_pipeline",
+      "save_job_description",
       "search_jobs",
       "upcoming_interviews",
       "update_interview_stage",
@@ -216,6 +218,38 @@ describe("MCP tools", () => {
     const other = await connect(olga.token)
     const readded = await call(client, "add_interview_stage", { id, title: "Onsite" })
     const missing = await call(other, "delete_interview_stage", { id, stage_id: readded.stages[0].id })
+    expect(missing.error).toMatch(/not found/i)
+  })
+
+  it("reports the collection run and the auto-run times", async () => {
+    const lena = await mcpUser()
+    const client = await connect(lena.token)
+    const status = await call(client, "get_run_status")
+    expect(status).toEqual(expect.objectContaining({ running: false, status: "idle" }))
+    expect(status.auto_runs).toEqual(expect.objectContaining({ enabled: false, times: [] }))
+  })
+
+  it("saves a description only where none is kept", async () => {
+    const id = await seedJob()
+    const lena = await mcpUser()
+    const client = await connect(lena.token)
+    const text = "Senior Product Manager at Acme. ".repeat(10)
+
+    const kept = await call(client, "save_job_description", { id, description: text })
+    expect(kept).toEqual(expect.objectContaining({ saved: false }))
+    expect((await one<{ description: string }>(env, `SELECT description FROM job_texts WHERE job_id = ?`, id))?.description).toBe(
+      "Own the payments roadmap.",
+    )
+
+    await env.DB.prepare(`UPDATE job_texts SET description = NULL WHERE job_id = ?`).bind(id).run()
+    const saved = await call(client, "save_job_description", { id, description: text, source_url: "https://acme.example/careers/1" })
+    expect(saved).toEqual(expect.objectContaining({ saved: true }))
+    const job = await call(client, "get_job", { id })
+    expect(job.employer_description).toContain("Source: https://acme.example/careers/1")
+
+    const short = await call(client, "save_job_description", { id, description: "too short" })
+    expect(short.error).toBeTruthy()
+    const missing = await call(client, "save_job_description", { id: "nope", description: text })
     expect(missing.error).toMatch(/not found/i)
   })
 
