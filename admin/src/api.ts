@@ -94,6 +94,13 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined })
 }
 
+/** Whether this person may connect their own AI, the URL to paste, and the apps connected so far. */
+export type McpConnections = {
+  enabled: boolean
+  url: string
+  connections: Array<{ id: string; client: string; domain: string | null; scope: string[]; created_at: string }>
+}
+
 export type JobSort =
   | "applied"
   | "viewed"
@@ -535,6 +542,14 @@ export const api = {
 
   retryLabRun(id: number, trialIds?: number[]): Promise<{ run: LabRun }> {
     return post(`/lab/runs/${id}/retry`, trialIds ? { trial_ids: trialIds } : {})
+  },
+
+  mcpConnections(): Promise<McpConnections> {
+    return request("/mcp/connections")
+  },
+
+  revokeMcpConnection(id: string): Promise<{ ok: true }> {
+    return request(`/mcp/connections/${encodeURIComponent(id)}`, { method: "DELETE" })
   },
 
   deleteLabRun(id: number): Promise<{ ok: true }> {

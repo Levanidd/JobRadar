@@ -1,6 +1,6 @@
 import { useCallback, useState, type KeyboardEvent, type ReactNode } from "react"
 
-import { api } from "../../api"
+import { api, type McpConnections } from "../../api"
 import { useAction, useApp, useLoader } from "../../app-context"
 import { useT } from "../../i18n"
 import type { BlacklistedCompany, PrefilterRules } from "../../types"
@@ -23,6 +23,78 @@ async function copyText(text: string): Promise<boolean> {
     area.remove()
     return copied
   }
+}
+
+/** Connect your own AI (Claude, ChatGPT, …) to JobRadar over MCP, and see or revoke what is connected. */
+function AiConnection() {
+  const t = useT()
+  const run = useAction()
+  const { notify } = useApp()
+  const [data, setData] = useState<McpConnections | null>(null)
+
+  const load = useCallback(async () => {
+    const result = await run(() => api.mcpConnections())
+    if (result) setData(result)
+  }, [run])
+
+  useLoader(load)
+
+  async function revoke(id: string, client: string) {
+    if (!confirm(t("Disconnect {client}? It will lose access right away.", { client }))) return
+    const result = await run(() => api.revokeMcpConnection(id), t("Disconnected"))
+    if (result) await load()
+  }
+
+  async function copy(url: string) {
+    if (await copyText(url)) notify(t("Link copied"), "ok")
+    else notify(t("Clipboard unavailable, copy it manually"), "error")
+  }
+
+  if (!data) return null
+  return (
+    <section className="card card-pad section">
+      <h2 className="section-title">{t("Your AI and JobRadar")}</h2>
+      {!data.enabled ? (
+        <p className="prose" style={{ fontSize: 13 }}>
+          {t("Your own AI (Claude, ChatGPT) can work with your jobs and applications here. Ask the JobRadar admin to turn on MCP for you.")}
+        </p>
+      ) : (
+        <>
+          <p className="prose" style={{ fontSize: 13 }}>
+            {t("In Claude: Settings → Connectors → Add custom connector, and paste this link. Then sign in with your JobRadar token.")}
+          </p>
+          <div style={{ display: "flex", gap: 6, alignItems: "center", margin: "8px 0" }}>
+            <code className="mono" style={{ fontSize: 12, overflowWrap: "anywhere" }}>{data.url}</code>
+            <button type="button" className="btn btn-sm" onClick={() => void copy(data.url)}>
+              <Icon name="copy" size={14} />
+              {t("Copy")}
+            </button>
+          </div>
+          {data.connections.length === 0 ? (
+            <p className="prose" style={{ fontSize: 13 }}>{t("Nothing is connected yet.")}</p>
+          ) : (
+            <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+              {data.connections.map((item) => (
+                <li key={item.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", borderTop: "1px solid var(--line)" }}>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: 13 }}>
+                    <b>{item.client}</b>
+                    {item.domain && item.domain !== item.client ? ` · ${item.domain}` : ""}
+                    <br />
+                    <span style={{ color: "var(--tx-2)", fontSize: 12 }}>
+                      {new Date(item.created_at).toLocaleDateString()} · {item.scope.join(", ")}
+                    </span>
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={() => void revoke(item.id, item.client)}>
+                    {t("Disconnect")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  )
 }
 
 type StepState = "done" | "current" | "todo"
@@ -397,6 +469,7 @@ export function Profile() {
               </p>
             )}
           </section>
+          <AiConnection />
         </aside>
       </div>
     </div>

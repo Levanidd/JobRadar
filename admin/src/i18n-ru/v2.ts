@@ -98,6 +98,16 @@ export const ru: Record<string, string> = {
   optional: "необязательно",
   "Jobs from these companies do not show up in the list.": "Вакансии этих компаний не попадают в список.",
   "What saving the tags does": "Что делает сохранение тегов",
+  "Your AI and JobRadar": "Ваш AI и JobRadar",
+  "Your own AI (Claude, ChatGPT) can work with your jobs and applications here. Ask the JobRadar admin to turn on MCP for you.":
+    "Ваш собственный AI (Claude, ChatGPT) может работать с вашими вакансиями и откликами. Попросите администратора JobRadar включить вам MCP.",
+  "In Claude: Settings → Connectors → Add custom connector, and paste this link. Then sign in with your JobRadar token.":
+    "В Claude: Настройки → Коннекторы → Добавить свой коннектор, вставьте эту ссылку. Затем войдите своим токеном JobRadar.",
+  "Nothing is connected yet.": "Пока ничего не подключено.",
+  "Disconnect": "Отключить",
+  "Disconnected": "Отключено",
+  "Disconnect {client}? It will lose access right away.": "Отключить {client}? Доступ пропадёт сразу.",
+  "Link copied": "Ссылка скопирована",
   "Postings whose title no longer passes leave the queue. Ones that pass again return to it and get scored on the next run.":
     "Вакансии, чьё название больше не проходит, уходят из очереди. Те, что снова проходят, возвращаются в неё и получат score на следующем прогоне.",
   "Filtered out": "Отсеяно",

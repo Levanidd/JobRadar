@@ -16,7 +16,8 @@ import { users } from "./routes/users"
 import type { AppEnv } from "./types"
 import { bindLang } from "./locale"
 import { internalCaller } from "./mcp/internal"
-import { serveMcp } from "./mcp/handler"
+import { workerFetch } from "./mcp/handler"
+import { mcpApi, mcpPublic } from "./routes/mcp"
 import { resolveAuth } from "./users"
 
 const app = new Hono<AppEnv>()
@@ -44,11 +45,12 @@ app.use("/api/*", async (c, next) => {
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "jobradar", time: new Date().toISOString() }))
 
-// Streamable HTTP endpoint for a person's own AI client (see src/mcp/).
+// A person's own AI client: OAuth endpoints, the consent page and /mcp (see src/mcp/).
 app.use("/mcp", cors({ exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
-app.all("/mcp", (c) => serveMcp(c.req.raw, c.env, (request, env) => app.fetch(request, env)))
+app.route("/", mcpPublic)
 
 app.route("/", users)
+app.route("/", mcpApi)
 app.route("/", sources)
 app.route("/", discovery)
 app.route("/", jobs)
@@ -66,6 +68,8 @@ app.get("/", (c) =>
 )
 
 app.all("*", (c) => c.json({ error: "not found" }, 404))
+
+workerFetch.fetch = (request, env) => app.fetch(request, env)
 
 app.onError((err, c) => {
   const detail = message(err)
