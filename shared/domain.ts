@@ -30,6 +30,8 @@ export type ManagedUser = AuthUser & {
   token: string | null
   /** Scored on the scheduled run, the same way the master is. */
   auto_run: boolean
+  /** May connect their own AI to JobRadar through /mcp. */
+  mcp: boolean
 }
 
 export const SCORING_PROVIDERS = ["gemini", "nebius"] as const

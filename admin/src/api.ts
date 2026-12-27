@@ -196,7 +196,7 @@ export const api = {
 
   updateUser(
     id: number,
-    body: { name?: string; role?: AuthUser["role"]; auto_run?: boolean },
+    body: { name?: string; role?: AuthUser["role"]; auto_run?: boolean; mcp?: boolean },
   ): Promise<{ user: ManagedUser }> {
     return request(`/users/${id}`, { method: "PATCH", body: JSON.stringify(body) })
   },

@@ -97,6 +97,7 @@ Sign-in is a personal token. The first login with `ADMIN_TOKEN`, while `users` i
 - **D1** (`job-scout`). Migrations in `migrations/` are applied by hand. They are not part of a code deploy.
 - **React + Vite** admin, two interfaces on the same API. The redesign at `/v2/` is the default: Today, Jobs, Applied, Profile, Stats, Guide, and for the master Resources (Sources, Found companies, Board overview), Settings and Lab. The previous admin stays at `/?classic`.
 - **Scoring:** Google Gemini or Nebius Token Factory (OpenAI-compatible). The master picks the provider, model and thinking level in Settings. Every model call is logged (tokens, timing) and shown under Settings → Model requests.
+- **MCP** at `/mcp` (Streamable HTTP, `@modelcontextprotocol/server`, stateless). A person's own AI reads and updates their postings, applications, interview stages and profile. The master enables it per user (Settings → Users → MCP). Sign-in is the person's JobRadar token for now; OAuth comes next. Tools call the same HTTP API in-process (`src/mcp/internal.ts`), so there is no second copy of the SQL.
 - **Cron** resumes a stalled cycle and starts a run when a slot of the master's Europe/Berlin schedule is due.
 
 ## Run locally
