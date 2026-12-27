@@ -147,17 +147,27 @@ Every path except `/` and `/api/health` needs `Authorization: Bearer <personal t
 
 ## MCP
 
-**Next release.** Not in this Worker yet. Spec: the JobRadar MCP requirements (Oct 21, 2026).
+`/mcp` in this Worker (see Stack for sign-in). Every tool works only on the signed-in person's data; `user_id` never comes from an argument. Tools are listed only for the scopes the person granted.
 
-A separate Worker, `jobradar-mcp`, will sit beside this one and use the same D1. Claude connects over Streamable HTTP (`/mcp`) and logs in once with the person's existing JobRadar token (OAuth 2.1, PKCE, Dynamic Client Registration). `user_id` comes only from that token. No tool accepts it as an argument, and none of them run SQL.
+| Scope | Tools |
+| --- | --- |
+| `jobs:read` | `search_jobs`, `get_job`, `list_pipeline`, `upcoming_interviews`, `get_stats`, `get_run_status` |
+| `jobs:write` | `update_job` (status, notes, viewed, later, `cv_url`, `append_claude_comment`), `add_interview_stage`, `update_interview_stage`, `delete_interview_stage`, `add_application`, `save_job_description` |
+| `profile:read` / `profile:write` | `get_profile` / `update_profile` |
 
-Ten tools, five to read and five to write, all scoped to that person: search and list jobs, open one job, list applications, read the profile, set a status (`saved`, `applied`, `interview`, `rejected`, `ignored`), write `claude_comment`, save an `https` CV link, add an interview stage, update the profile. `new`, `notified` and `off_profile` stay owned by JobRadar. The catalog fields of `jobs` are readable. The old per-user columns still sitting on `jobs`, and `applied_history`, are not. CV files stay wherever the person keeps them. This server stores the link only.
+- `get_run_status`: whether a collection run is going (status, phase, progress, `updated_at`) and the auto-run times with their time zone, so an AI waits for scoring to finish before it reviews.
+- `save_job_description`: stores a posting's text in `job_texts` only when JobRadar has none (NULL or empty). It never replaces a kept text. 200 to 40,000 characters, with an optional source URL appended.
 
-This Worker has no MCP endpoint today. The earlier `/api/mcp` (read-only SQL) was removed: it accepted any personal token, so a regular user could read other people's rows, including `users.token`.
+### Job review task for your own AI
+
+Guide → "Connect your own AI" → **Copy the review task** copies a ready task (`admin/src/v2/review-task.ts`) that a person pastes into their own AI. It holds no one's personal data and uses only the MCP tools above.
+
+- **Setup, once in a chat.** The AI asks whether to judge postings by the person's JobRadar profile. If the profile is empty, it runs the shared profile prompt (Settings, loaded when the Guide opens, so edits there reach the task) as an interview and saves the result with `update_profile` after the person confirms. Then it asks about base CVs and personal rules, suggests a schedule from `get_run_status`, and hands back the filled task for a scheduled task (or creates one, if the app can).
+- **Every run.** Waits for the collection run, takes new unreviewed postings above the score threshold, skips reposts of what the person applied to, judges fit against the profile, writes a verdict with `append_claude_comment` (label `auto-review`, so the next run skips it), saves missing descriptions, makes tailored CV copies for the best ones (`cv_url`) and finds the link on the company's own site. It never changes status or notes, never applies and sends nothing. No mailbox in this version.
 
 ## Limits
 
 - A scoring or ingest hop has to finish inside the Worker `waitUntil` budget (about 30 seconds). Lab walks stop starting new work at 25 seconds and hand the run back.
 - Lab runs at most 300 trials, 4 at a time. A model that answers slower than the hop is dropped and retried up to 3 times, then marked `timeout`.
 - The Telegram digest is off.
-- Account deletion, a privacy policy, and revoking an MCP grant are part of the MCP release, not this one.
+- Account deletion and a privacy policy are not built yet.
