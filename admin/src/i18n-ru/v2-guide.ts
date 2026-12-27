@@ -7,8 +7,8 @@ export const ru: Record<string, string> = {
 
   "Your AI": "Свой AI",
   "Connect your own AI": "Подключи свой AI",
-  "Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is in {profile} → “{card}”.":
-    "Claude, ChatGPT и другие AI-приложения могут читать твои вакансии и вести за тебя отклики. Ссылка — в «{profile}» → «{card}».",
+  "Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is the same for everyone: {link}. It is also in {profile} → “{card}”, with a copy button.":
+    "Claude, ChatGPT и другие AI-приложения могут читать твои вакансии и вести за тебя отклики. Ссылка одна для всех: {link}. Она же есть в «{profile}» → «{card}», с кнопкой копирования.",
   "The master turns it on per person: Settings → Users → the MCP tick. Without it the connection is refused.":
     "Мастер включает это каждому отдельно: Настройки → Пользователи → галочка MCP. Без неё подключение не пройдёт.",
   "The master turns it on for you. Until then the card in Profile says so.":
