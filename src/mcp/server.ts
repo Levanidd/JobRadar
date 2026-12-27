@@ -5,6 +5,7 @@ import { companyKey } from "../company-key"
 import { message } from "../errors"
 import type { AuthUser, Bindings } from "../types"
 import { ApiError, type Api } from "./internal"
+import type { McpScope } from "./oauth"
 
 const INSTRUCTIONS = `JobRadar is the person's own job search: a shared catalog of postings with their private score (0-100), status, notes, interview stages and scoring profile.
 Every tool works only on the signed-in person's data.
@@ -101,13 +102,20 @@ export function appendComment(existing: unknown, label: string, text: string, da
   return before ? `${before}\n\n${block}` : block
 }
 
-export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer {
+export function buildServer(api: Api, env: Bindings, user: AuthUser, scopes: readonly McpScope[]): McpServer {
   const loadJob = async (id: string): Promise<Row> =>
     (await api<{ job: Row }>("GET", `/api/jobs/${encodeURIComponent(id)}`)).job
 
-  const server = new McpServer({ name: "jobradar", version: "1.0.0" }, { instructions: INSTRUCTIONS })
+  const mcp = new McpServer({ name: "jobradar", version: "1.0.0" }, { instructions: INSTRUCTIONS })
+  // A tool is listed only when the token carries its scope, so the model never
+  // sees one it cannot call.
+  const granted = new Set<string>(scopes)
+  const under = (scope: McpScope) => ({
+    registerTool: ((...args: Parameters<McpServer["registerTool"]>) =>
+      granted.has(scope) ? mcp.registerTool(...args) : undefined) as McpServer["registerTool"],
+  })
 
-  server.registerTool(
+  under("jobs:read").registerTool(
     "search_jobs",
     {
       title: "Search postings",
@@ -138,7 +146,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("jobs:read").registerTool(
     "get_job",
     {
       title: "Read a posting",
@@ -171,7 +179,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("jobs:read").registerTool(
     "list_pipeline",
     {
       title: "My applications",
@@ -191,7 +199,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("jobs:read").registerTool(
     "upcoming_interviews",
     {
       title: "Upcoming interviews",
@@ -215,7 +223,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("jobs:read").registerTool(
     "get_stats",
     {
       title: "Search statistics",
@@ -226,7 +234,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
     ({ days }) => guarded(() => api("GET", `/api/stats${query({ summary: 1, days })}`)),
   )
 
-  server.registerTool(
+  under("profile:read").registerTool(
     "get_profile",
     {
       title: "Read scoring profile",
@@ -243,7 +251,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("profile:write").registerTool(
     "update_profile",
     {
       title: "Change scoring profile",
@@ -274,7 +282,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  server.registerTool(
+  under("jobs:write").registerTool(
     "update_job",
     {
       title: "Update a posting",
@@ -313,7 +321,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
 
   const stageDay = z.string().regex(DAY).describe("YYYY-MM-DD")
 
-  server.registerTool(
+  under("jobs:write").registerTool(
     "add_interview_stage",
     {
       title: "Add an interview stage",
@@ -324,7 +332,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
     ({ id, ...stage }) => guarded(() => api("POST", `/api/jobs/${encodeURIComponent(id)}/stages`, stage)),
   )
 
-  server.registerTool(
+  under("jobs:write").registerTool(
     "update_interview_stage",
     {
       title: "Change an interview stage",
@@ -341,7 +349,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       guarded(() => api("PATCH", `/api/jobs/${encodeURIComponent(id)}/stages/${stage_id}`, stage)),
   )
 
-  server.registerTool(
+  under("jobs:write").registerTool(
     "delete_interview_stage",
     {
       title: "Delete an interview stage",
@@ -352,7 +360,7 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
     ({ id, stage_id }) => guarded(() => api("DELETE", `/api/jobs/${encodeURIComponent(id)}/stages/${stage_id}`)),
   )
 
-  server.registerTool(
+  under("jobs:write").registerTool(
     "add_application",
     {
       title: "Add an application",
@@ -378,5 +386,5 @@ export function buildServer(api: Api, env: Bindings, user: AuthUser): McpServer 
       }),
   )
 
-  return server
+  return mcp
 }

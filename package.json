@@ -17,6 +17,7 @@
     "types": "wrangler types"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "fast-xml-parser": "^5.2.5",
     "hono": "^4.9.8",
