@@ -157,16 +157,26 @@ A person connects their own AI (Claude, ChatGPT, Cursor, Claude Code, any MCP cl
 
 | Scope | Tools |
 |---|---|
-| `jobs:read` | `search_jobs`, `get_job`, `list_pipeline`, `upcoming_interviews`, `get_stats` |
+| `jobs:read` | `search_jobs`, `get_job`, `list_pipeline`, `upcoming_interviews`, `get_stats`, `get_run_status` |
 | `profile:read` | `get_profile` |
 | `profile:write` | `update_profile` (profile text, title prefilter, company blacklist) |
-| `jobs:write` | `update_job` (status, notes, `append_claude_comment`), `add_interview_stage`, `update_interview_stage`, `delete_interview_stage`, `add_application` |
+| `jobs:write` | `update_job` (status, notes, `append_claude_comment`), `add_interview_stage`, `update_interview_stage`, `delete_interview_stage`, `add_application`, `save_job_description` |
 
 The AI writes its notes to `claude_comment`, stamped `[label YYYY-MM-DD]`, and never to the person's own notes. Tools call the same HTTP API in-process (`src/mcp/internal.ts`), so there is no second copy of the SQL and every check of the API applies.
+
+- `get_run_status`: whether a collection run is going (status, phase, progress, `updated_at`) and the auto-run times with their time zone, so an AI waits for scoring to finish before it reviews.
+- `save_job_description`: stores a posting's text in `job_texts` only when JobRadar has none (NULL or empty). It never replaces a kept text. 200 to 40,000 characters, with an optional source URL appended.
 
 **Connections.** Profile → "Your AI and JobRadar" lists the apps a person connected and disconnects them (`GET` and `DELETE /api/mcp/connections`).
 
 The transport is stateless Streamable HTTP (`createMcpHandler` from `@modelcontextprotocol/server`), with no Durable Objects. There are no per-user rate limits: each person's AI runs on their own subscription.
+
+### Job review task for your own AI
+
+Guide → "Connect your own AI" → **Copy the review task** copies a ready task (`admin/src/v2/review-task.ts`) that a person pastes into their own AI. It holds no one's personal data and uses only the MCP tools above.
+
+- **Setup, once in a chat.** The AI asks whether to judge postings by the person's JobRadar profile. If the profile is empty, it runs the shared profile prompt (Settings, loaded when the Guide opens, so edits there reach the task) as an interview and saves the result with `update_profile` after the person confirms. Then it asks about base CVs and personal rules, suggests a schedule from `get_run_status`, and hands back the filled task for a scheduled task (or creates one, if the app can).
+- **Every run.** Waits for the collection run, takes new unreviewed postings above the score threshold, skips reposts of what the person applied to, judges fit against the profile, writes a verdict with `append_claude_comment` (label `auto-review`, so the next run skips it), saves missing descriptions, makes tailored CV copies for the best ones (`cv_url`) and finds the link on the company's own site. It never changes status or notes, never applies and sends nothing. No mailbox in this version.
 
 ## Limits
 

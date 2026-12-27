@@ -22,6 +22,11 @@ export const ru: Record<string, string> = {
     "ChatGPT, Cursor и другие приложения: добавь удалённый MCP-сервер по той же ссылке, вход такой же.",
   "Then ask in the chat: “Show my best new jobs this week”, “Mark Acme as applied and add the screening on Friday”. The AI sees only your data and writes its own notes into Claude's comment, not into yours.":
     "Дальше просто проси в чате: «Покажи лучшие новые вакансии за неделю», «Отметь отклик в Acme и добавь скрининг в пятницу». AI видит только твои данные и пишет свои заметки в комментарий Claude, а не в твои.",
+  "Create a job review task in your AI: “{copy}” copies a ready task. Paste it into a chat with your AI once. It asks whether to judge jobs by your JobRadar profile and, if the profile is empty, fills it in with you through a few questions. Then it reviews new jobs on a schedule: a verdict in Claude's comment, a CV for the best ones, the link on the company's site.":
+    "Создай задачу разбора вакансий в своём AI: «{copy}» копирует готовую задачу. Один раз вставь её в чат со своим AI. Он спросит, оценивать ли вакансии по твоему профилю в JobRadar, а если профиль пустой, заполнит его вместе с тобой по нескольким вопросам. Дальше он сам разбирает новые вакансии по расписанию: вердикт в комментарии Claude, CV для лучших, ссылка на сайте компании.",
+  "Copy the review task": "Скопировать задачу разбора",
+  "Still loading, try again in a second": "Ещё загружается, попробуй через секунду",
+  "Task copied. Paste it into a chat with your AI": "Задача скопирована. Вставь её в чат со своим AI",
   "“{disconnect}” on the Profile card cuts an app off at once.": "«{disconnect}» в карточке Профиля сразу отключает приложение.",
   "Connect Claude to JobRadar?": "Подключить Claude к JobRadar?",
   "Read jobs and applications": "Читать вакансии и отклики",
