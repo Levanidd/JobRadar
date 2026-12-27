@@ -15,6 +15,8 @@ import { stats } from "./routes/stats"
 import { users } from "./routes/users"
 import type { AppEnv } from "./types"
 import { bindLang } from "./locale"
+import { internalCaller } from "./mcp/internal"
+import { serveMcp } from "./mcp/handler"
 import { resolveAuth } from "./users"
 
 const app = new Hono<AppEnv>()
@@ -25,6 +27,12 @@ app.use("/api/*", (c, next) => bindLang(c.req.header("Accept-Language"), () => n
 
 app.use("/api/*", async (c, next) => {
   if (c.req.path === "/api/health") return next()
+  // An MCP tool calling the API in-process, already signed in at /mcp.
+  const internal = internalCaller(c.req.raw)
+  if (internal) {
+    c.set("user", internal)
+    return next()
+  }
   if (!c.env.ADMIN_TOKEN) return c.json({ error: "ADMIN_TOKEN is not configured" }, 500)
   const header = c.req.header("Authorization") ?? ""
   const token = header.startsWith("Bearer ") ? header.slice(7) : ""
@@ -35,6 +43,10 @@ app.use("/api/*", async (c, next) => {
 })
 
 app.get("/api/health", (c) => c.json({ ok: true, service: "jobradar", time: new Date().toISOString() }))
+
+// Streamable HTTP endpoint for a person's own AI client (see src/mcp/).
+app.use("/mcp", cors({ exposeHeaders: ["WWW-Authenticate", "Mcp-Session-Id"] }))
+app.all("/mcp", (c) => serveMcp(c.req.raw, c.env, (request, env) => app.fetch(request, env)))
 
 app.route("/", users)
 app.route("/", sources)
