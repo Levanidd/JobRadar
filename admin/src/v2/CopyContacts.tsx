@@ -30,11 +30,11 @@ async function writeClipboard(text: string): Promise<void> {
   if (!ok) throw new Error("copy failed")
 }
 
-/** Small buttons that copy the master's filled-in contacts, for pasting into an application form. */
+/** Small buttons that copy the person's own filled-in contacts, for pasting into an application form. */
 export function CopyContacts() {
   const t = useT()
   const { me, notify } = useApp()
-  const personal = usePersonal(me?.role === "master")
+  const personal = usePersonal(Boolean(me))
   if (!personal) return null
   const filled = FIELDS.filter((field) => personal[field.key])
   if (filled.length === 0) return null
