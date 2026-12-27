@@ -143,21 +143,34 @@ npx wrangler d1 migrations apply job-scout --remote
 
 The Arbeitsagentur key is public and lives in code.
 
-Every path except `/` and `/api/health` needs `Authorization: Bearer <personal token>`. Routes are mounted by domain from `src/routes/`. The contract is in [`docs/SPEC.md`](docs/SPEC.md).
+Every path except `/`, `/api/health` and the MCP sign-in paths (`/mcp`, `/authorize`, `/oauth/*`, `/.well-known/*`, which handle their own auth) needs `Authorization: Bearer <personal token>`. Routes are mounted by domain from `src/routes/`. The contract is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## MCP
 
-**Next release.** Not in this Worker yet. Spec: the JobRadar MCP requirements (Oct 21, 2026).
+A person connects their own AI (Claude, ChatGPT, Cursor, Claude Code, any MCP client) to their JobRadar data. The address is the same for everyone: `<site>/mcp`, here `https://jobradar.kurdyukov-leo-ger.workers.dev/mcp` (`PUBLIC_URL`). The Guide's step "Connect your own AI" and Profile → "Your AI and JobRadar" show it.
 
-A separate Worker, `jobradar-mcp`, will sit beside this one and use the same D1. Claude connects over Streamable HTTP (`/mcp`) and logs in once with the person's existing JobRadar token (OAuth 2.1, PKCE, Dynamic Client Registration). `user_id` comes only from that token. No tool accepts it as an argument, and none of them run SQL.
+**Access.** Off by default. The master ticks MCP per person in Settings → Users (`users.mcp`, migration 0046). The flag is checked on every request, so unticking cuts a connected app off at once.
 
-Ten tools, five to read and five to write, all scoped to that person: search and list jobs, open one job, list applications, read the profile, set a status (`saved`, `applied`, `interview`, `rejected`, `ignored`), write `claude_comment`, save an `https` CV link, add an interview stage, update the profile. `new`, `notified` and `off_profile` stay owned by JobRadar. The catalog fields of `jobs` are readable. The old per-user columns still sitting on `jobs`, and `applied_history`, are not. CV files stay wherever the person keeps them. This server stores the link only.
+**Sign-in.** OAuth 2.1 through `@cloudflare/workers-oauth-provider` in this same Worker: PKCE S256, Client ID Metadata Documents and Dynamic Client Registration (`/oauth/register`), protected-resource metadata under `/.well-known/`. Grants live in the `OAUTH_KV` namespace. The consent page at `/authorize` (RU/EN) asks for the person's JobRadar token and which scopes to grant. Access tokens last 1 hour; refresh tokens up to 90 days, dropped after 30 idle days. Clients that can send a header, such as Claude Code, may pass the JobRadar token directly instead. `ADMIN_TOKEN` is not accepted on `/mcp`.
 
-This Worker has no MCP endpoint today. The earlier `/api/mcp` (read-only SQL) was removed: it accepted any personal token, so a regular user could read other people's rows, including `users.token`.
+**Scopes and tools.** A tool is offered only when its scope was granted. `user_id` comes only from the token; no tool takes it as an argument.
+
+| Scope | Tools |
+|---|---|
+| `jobs:read` | `search_jobs`, `get_job`, `list_pipeline`, `upcoming_interviews`, `get_stats` |
+| `profile:read` | `get_profile` |
+| `profile:write` | `update_profile` (profile text, title prefilter, company blacklist) |
+| `jobs:write` | `update_job` (status, notes, `append_claude_comment`), `add_interview_stage`, `update_interview_stage`, `delete_interview_stage`, `add_application` |
+
+The AI writes its notes to `claude_comment`, stamped `[label YYYY-MM-DD]`, and never to the person's own notes. Tools call the same HTTP API in-process (`src/mcp/internal.ts`), so there is no second copy of the SQL and every check of the API applies.
+
+**Connections.** Profile → "Your AI and JobRadar" lists the apps a person connected and disconnects them (`GET` and `DELETE /api/mcp/connections`).
+
+The transport is stateless Streamable HTTP (`createMcpHandler` from `@modelcontextprotocol/server`), with no Durable Objects. There are no per-user rate limits: each person's AI runs on their own subscription.
 
 ## Limits
 
 - A scoring or ingest hop has to finish inside the Worker `waitUntil` budget (about 30 seconds). Lab walks stop starting new work at 25 seconds and hand the run back.
 - Lab runs at most 300 trials, 4 at a time. A model that answers slower than the hop is dropped and retried up to 3 times, then marked `timeout`.
 - The Telegram digest is off.
-- Account deletion, a privacy policy, and revoking an MCP grant are part of the MCP release, not this one.
+- Account deletion and a privacy policy are not built yet.
