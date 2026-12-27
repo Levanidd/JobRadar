@@ -41,6 +41,8 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
   const t = useT()
   const { me } = useApp()
   const master = me?.role === "master"
+  // The MCP address is one for everyone: this same Worker, path /mcp.
+  const mcpLink = `${window.location.origin}/mcp`
 
   const go = (screen: Screen, label: string) => (
     <a
@@ -176,7 +178,8 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
       key: "ai",
       short: t("Your AI"),
       title: t("Connect your own AI"),
-      lead: tx("Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is in {profile} → “{card}”.", {
+      lead: tx("Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is the same for everyone: {link}. It is also in {profile} → “{card}”, with a copy button.", {
+        link: <code>{mcpLink}</code>,
         profile: go("profile", t("Profile")),
         card: t("Your AI and JobRadar"),
       }),
@@ -187,7 +190,7 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
         t("Claude (web, desktop or phone): Settings → Connectors → Add custom connector, paste the link and press Connect."),
         t("A JobRadar page opens: enter your JobRadar token and tick what the AI may do. The token stays with JobRadar."),
         tx("Claude Code: {command}, then {mcp} to sign in.", {
-          command: <code>claude mcp add --transport http jobradar &lt;link&gt;</code>,
+          command: <code>claude mcp add --transport http jobradar {mcpLink}</code>,
           mcp: <code>/mcp</code>,
         }),
         t("ChatGPT, Cursor and other apps: add a remote MCP server with the same link; they sign in the same way."),
