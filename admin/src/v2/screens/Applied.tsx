@@ -198,7 +198,7 @@ export function Applied({ preset }: { preset: AppliedPreset | null }) {
       if (!silent) setJobs(null)
       const [list, totals] = await Promise.all([
         run(() => api.applied(tab || undefined, interviewed || undefined, company || undefined)),
-        run(() => api.stats()),
+        run(() => api.statsSummary()),
       ])
       if (gen !== generation.current) return
       if (totals) setStats(totals)
@@ -275,7 +275,7 @@ export function Applied({ preset }: { preset: AppliedPreset | null }) {
       later_at: result.later_at,
       interviewed_at: result.interviewed_at,
     })
-    const totals = await run(() => api.stats())
+    const totals = await run(() => api.statsSummary())
     if (totals) setStats(totals)
   }
 

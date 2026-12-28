@@ -5,7 +5,8 @@ import worker from "../src/index"
 import { pickSources, upsertJobs, type SourcePolicy } from "../src/ingest"
 import { dueSlot, maybeAutoRun, sanitizeTimes, saveSchedule } from "../src/schedule"
 import type { RawJob, SourceRow } from "../src/types"
-import { one, testEnv, type TestEnv } from "./helpers/d1"
+import { DEFAULT_PREFILTER, passesPrefilter } from "../src/prefilter"
+import { TEST_USER_ID, one, testEnv, type TestEnv } from "./helpers/d1"
 
 let env: TestEnv
 
@@ -57,7 +58,11 @@ async function seedJob(over: Partial<RawJob> = {}, sourceOver: Partial<SourceRow
     ],
     new Set(),
   )
-  const job = await one<{ id: string }>(env, `SELECT id FROM jobs LIMIT 1`)
+  const job = await one<{ id: string; title: string }>(env, `SELECT id, title FROM jobs LIMIT 1`)
+  // What the scoring pass's prefilter walk does: a passing title gets an empty row, which lists it.
+  if (passesPrefilter(job!.title, DEFAULT_PREFILTER)) {
+    await env.DB.prepare(`INSERT OR IGNORE INTO user_jobs (user_id, job_id) VALUES (?, ?)`).bind(TEST_USER_ID, job!.id).run()
+  }
   return job!.id
 }
 
@@ -159,6 +164,39 @@ describe("sources", () => {
 })
 
 describe("jobs", () => {
+  it("shows a dropped title only when asked, computed as off_profile", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    expect(await one(env, `SELECT job_id FROM user_jobs WHERE job_id = ?`, id)).toBeNull()
+
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+    const any = await call("/api/jobs?status=any")
+    expect(any.body.jobs).toHaveLength(1)
+    expect(any.body.jobs[0]).toMatchObject({ id, status: "off_profile", score: null })
+    expect(any.body.jobs[0]).not.toHaveProperty("has_row")
+    const pile = await call("/api/jobs?status=off_profile")
+    expect(pile.body.jobs.map((job: { id: string }) => job.id)).toEqual([id])
+
+    const detail = await call(`/api/jobs/${id}`)
+    expect(detail.body.job).toMatchObject({ status: "off_profile" })
+  })
+
+  it("parks a dropped title's new row when a person marks it, so it is not queued", async () => {
+    const id = await seedJob({ title: "Backend Engineer" })
+    await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ viewed: true }) })
+    expect(await one(env, `SELECT status, score FROM user_jobs WHERE job_id = ?`, id)).toMatchObject({
+      status: "off_profile",
+      score: 0,
+    })
+    expect((await call("/api/jobs")).body.jobs).toHaveLength(0)
+  })
+
+  it("leaves a fresh passing title out of the off_profile pile", async () => {
+    const id = await seedJob()
+    await env.DB.prepare(`DELETE FROM user_jobs WHERE job_id = ?`).bind(id).run()
+    expect((await call("/api/jobs?status=off_profile")).body.jobs).toEqual([])
+    expect((await call("/api/jobs?status=any")).body.jobs[0]).toMatchObject({ id, status: "new" })
+  })
+
   it("lists a job with its source label and tier", async () => {
     await seedJob()
     const res = await call("/api/jobs")
@@ -267,6 +305,16 @@ describe("jobs", () => {
     expect((await call("/api/stats")).body.later).toBe(0)
   })
 
+  it("counts only open postings saved for later, as the Later list shows them", async () => {
+    const id = await seedJob()
+    await call(`/api/jobs/${id}`, { method: "PATCH", body: JSON.stringify({ later: true }) })
+    expect((await call("/api/stats")).body.later).toBe(1)
+
+    await env.DB.prepare("UPDATE jobs SET closed_at = datetime('now') WHERE id = ?").bind(id).run()
+    expect((await call("/api/jobs?later=yes")).body.jobs).toHaveLength(0)
+    expect((await call("/api/stats")).body.later).toBe(0)
+  })
+
   it("filters by whether an application was sent, rejections included", async () => {
     const id = await seedJob()
     expect((await call("/api/jobs?applied=no")).body.jobs).toHaveLength(1)
@@ -326,6 +374,32 @@ describe("jobs", () => {
     expect((await call("/api/applied?status=rejected&interviewed=yes")).body.jobs).toHaveLength(1)
     expect((await call("/api/applied?status=rejected&interviewed=no")).body.jobs).toHaveLength(0)
     expect((await call(`/api/jobs/${id}`)).body.job.interviewed_at).toBe(interview.body.interviewed_at)
+  })
+
+  it("gives the same personal numbers in the summary as in the full stats", async () => {
+    const later = await seedJob()
+    await call(`/api/jobs/${later}`, { method: "PATCH", body: JSON.stringify({ later: true }) })
+    await seedJob(
+      { externalId: "2", title: "Product Lead", url: "https://boards.greenhouse.io/globex/jobs/2", company: "Globex" },
+      { label: "Globex", token: "globex" },
+    )
+    // seedJob returns the first row, so look the second one up by its URL.
+    const applied = (await one<{ id: string }>(env, `SELECT id FROM jobs WHERE url = ?`, "https://boards.greenhouse.io/globex/jobs/2"))!.id
+    await call(`/api/jobs/${applied}`, { method: "PATCH", body: JSON.stringify({ status: "applied" }) })
+
+    const full = (await call("/api/stats")).body
+    const summary = (await call("/api/stats?summary=1")).body
+    expect(full.found).toBeGreaterThan(0)
+    expect(summary).toMatchObject({
+      found: 0,
+      open: 0,
+      viewed: full.viewed,
+      later: full.later,
+      applied: full.applied,
+      pipeline: full.pipeline,
+    })
+    expect(summary.later).toBe(1)
+    expect(summary.applied).toBe(1)
   })
 
   it("refuses an unknown status and an empty patch", async () => {
@@ -696,7 +770,8 @@ describe("profile", () => {
     })
     expect(saved.body.prefilter).toEqual({ keep: ["Product Manager"], drop: ["Werkstudent"] })
     expect(saved.body.blacklist).toEqual([{ company_key: "acme", company: "Acme GmbH" }])
-    expect(saved.body.applied).toEqual({ dropped: 1, restored: 0 })
+    // The dropped title never had a row, so there is nothing to drop.
+    expect(saved.body.applied).toEqual({ dropped: 0, restored: 0 })
 
     const loaded = await call("/api/profile")
     expect(loaded.body).toMatchObject({ content: "senior pm" })
@@ -1150,5 +1225,117 @@ describe("monthly score quota", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe("personal data", () => {
+  it("keeps each user's contacts their own, trimmed", async () => {
+    expect((await call("/api/me/personal")).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
+
+    const saved = await call("/api/me/personal", {
+      method: "PUT",
+      body: JSON.stringify({ email: "  leo@example.com ", phone: "+49 123", github: 42, extra: "x" }),
+    })
+    expect(saved.status).toBe(200)
+    expect(saved.body).toEqual({ email: "leo@example.com", linkedin: "", phone: "+49 123", github: "" })
+    expect((await call("/api/me/personal")).body).toEqual(saved.body)
+
+    const bad = await call("/api/me/personal", { method: "PUT", body: JSON.stringify([1]) })
+    expect(bad.status).toBe(400)
+
+    // Another user starts empty, keeps their own, and never sees the master's.
+    const created = await call("/api/users", { method: "POST", body: JSON.stringify({ name: "Лена" }) })
+    const token = created.body.user.token as string
+    expect((await call("/api/me/personal", { token })).body).toEqual({ email: "", linkedin: "", phone: "", github: "" })
+    const lena = await call("/api/me/personal", { token, method: "PUT", body: JSON.stringify({ email: "lena@example.com" }) })
+    expect(lena.status).toBe(200)
+    expect((await call("/api/me/personal", { token })).body.email).toBe("lena@example.com")
+    expect((await call("/api/me/personal")).body.email).toBe("leo@example.com")
+  })
+})
+
+describe("search", () => {
+  async function seedCatalog(): Promise<Record<string, string>> {
+    await env.DB.prepare(`INSERT INTO sources (kind, tier, label, provider, token) VALUES ('company', 'watchlist', 'Acme', 'greenhouse', 'acme')`).run()
+    const source = await one<SourceRow>(env, `SELECT * FROM sources WHERE token = 'acme'`)
+    await upsertJobs(
+      env,
+      source!,
+      [
+        { externalId: "1", title: "Senior Product Manager", company: "Acme GmbH", url: "https://acme.example/1", location: "Berlin" },
+        { externalId: "2", title: "Backend Engineer", company: "Acme GmbH", url: "https://acme.example/2", location: "Munich" },
+        { externalId: "3", title: "Product Owner Payments", company: "Zeta 100% Bank", url: "https://acme.example/3", location: "Berlin" },
+      ],
+      new Set(),
+    )
+    const rows = await env.DB.prepare(`SELECT id, external_id FROM jobs`).all<{ id: string; external_id: string }>()
+    return Object.fromEntries(rows.results.map((row) => [row.external_id, row.id]))
+  }
+
+  const ids = (body: { jobs: Array<{ id: string }> }) => body.jobs.map((job) => job.id).sort()
+
+  it("finds postings off the profile and closed ones, by every word of the title", async () => {
+    const id = await seedCatalog()
+    await env.DB.prepare(`UPDATE jobs SET closed_at = datetime('now') WHERE id = ?`).bind(id["3"]).run()
+
+    const all = await call("/api/search")
+    expect(all.status).toBe(200)
+    expect(all.body.jobs).toHaveLength(3)
+    expect(all.body.jobs.find((job: { id: string }) => job.id === id["2"])).toMatchObject({ status: "off_profile" })
+    expect(all.body.jobs.find((job: { id: string }) => job.id === id["3"]).closed_at).toBeTruthy()
+
+    expect(ids((await call("/api/search?title=product")).body)).toEqual([id["1"], id["3"]].sort())
+    expect(ids((await call("/api/search?title=manager%20senior")).body)).toEqual([id["1"]])
+    expect(ids((await call("/api/search?company=acme&location=munich")).body)).toEqual([id["2"]])
+    expect(ids((await call("/api/search?state=open&title=product")).body)).toEqual([id["1"]])
+    expect(ids((await call("/api/search?state=closed")).body)).toEqual([id["3"]])
+    // A typed % is a character, not a wildcard.
+    expect(ids((await call("/api/search?company=100%25")).body)).toEqual([id["3"]])
+    expect(ids((await call("/api/search?company=0%25b")).body)).toEqual([])
+  })
+
+  it("filters by the person's own marks and leaves copies out", async () => {
+    const id = await seedCatalog()
+    await call(`/api/jobs/${id["1"]}`, { method: "PATCH", body: JSON.stringify({ status: "applied" }) })
+    await call(`/api/jobs/${id["2"]}`, { method: "PATCH", body: JSON.stringify({ later: true }) })
+    await env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE id = ?`).bind(id["1"], id["3"]).run()
+
+    expect(ids((await call("/api/search")).body)).toEqual([id["1"], id["2"]].sort())
+    expect(ids((await call("/api/search?mine=applied")).body)).toEqual([id["1"]])
+    expect(ids((await call("/api/search?mine=marked")).body)).toEqual([id["1"], id["2"]].sort())
+    expect(ids((await call("/api/search?mine=untouched")).body)).toEqual([])
+  })
+
+  it("matches any picked value or typed text within a field", async () => {
+    const id = await seedCatalog()
+    const exact = encodeURIComponent("Senior Product Manager")
+    expect(ids((await call(`/api/search?title_in=${exact}`)).body)).toEqual([id["1"]])
+    // Exact means exact: a part of a title is not a picked value.
+    expect(ids((await call("/api/search?title_in=Product")).body)).toEqual([])
+    expect(ids((await call(`/api/search?title_in=${exact}&title=backend`)).body)).toEqual([id["1"], id["2"]].sort())
+    expect(ids((await call("/api/search?company_in=Acme%20GmbH&company_in=Zeta%20100%25%20Bank&location=munich")).body)).toEqual([id["2"]])
+    expect(ids((await call("/api/search?location=berlin&location=munich")).body)).toEqual([id["1"], id["2"], id["3"]].sort())
+  })
+
+  it("offers the most frequent values that contain the typed text", async () => {
+    await seedCatalog()
+    expect((await call("/api/search/options?field=company")).body.options).toEqual([
+      { value: "Acme GmbH", jobs: 2 },
+      { value: "Zeta 100% Bank", jobs: 1 },
+    ])
+    expect((await call("/api/search/options?field=location&q=ber")).body.options).toEqual([{ value: "Berlin", jobs: 2 }])
+    expect((await call("/api/search/options?field=title&q=product%20owner")).body.options).toEqual([
+      { value: "Product Owner Payments", jobs: 1 },
+    ])
+    expect((await call("/api/search/options?field=notes")).status).toBe(400)
+  })
+
+  it("pages through results", async () => {
+    await seedCatalog()
+    const first = await call("/api/search?limit=2")
+    expect(first.body).toMatchObject({ has_more: true, next_offset: 2 })
+    const second = await call("/api/search?limit=2&offset=2")
+    expect(second.body.jobs).toHaveLength(1)
+    expect(second.body.has_more).toBe(false)
   })
 })

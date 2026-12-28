@@ -98,6 +98,64 @@ export type TestEnv = Bindings & { DB: D1Database }
 
 export const TEST_USER_ID = 1
 
+/** In-memory KV with the calls workers-oauth-provider makes: get, put (TTL, metadata), delete, list. */
+export class FakeKV {
+  readonly store = new Map<string, { value: string; metadata?: unknown; expires?: number }>()
+
+  private live(key: string) {
+    const entry = this.store.get(key)
+    if (entry?.expires && entry.expires <= Date.now()) {
+      this.store.delete(key)
+      return undefined
+    }
+    return entry
+  }
+
+  async get(key: string, options?: { type?: string } | string): Promise<unknown> {
+    const entry = this.live(key)
+    if (!entry) return null
+    const type = typeof options === "string" ? options : options?.type
+    return type === "json" ? JSON.parse(entry.value) : entry.value
+  }
+
+  async getWithMetadata(key: string, options?: { type?: string } | string) {
+    const value = await this.get(key, options)
+    return { value, metadata: value === null ? null : (this.live(key)?.metadata ?? null) }
+  }
+
+  async put(
+    key: string,
+    value: string,
+    options: { expirationTtl?: number; expiration?: number; metadata?: unknown } = {},
+  ): Promise<void> {
+    const expires = options.expirationTtl
+      ? Date.now() + options.expirationTtl * 1000
+      : options.expiration
+        ? options.expiration * 1000
+        : undefined
+    this.store.set(key, { value: String(value), metadata: options.metadata, expires })
+  }
+
+  async delete(key: string): Promise<void> {
+    this.store.delete(key)
+  }
+
+  async list(options: { prefix?: string; limit?: number; cursor?: string } = {}) {
+    const names = [...this.store.keys()]
+      .filter((name) => (options.prefix ? name.startsWith(options.prefix) : true) && this.live(name))
+      .sort()
+    const start = options.cursor ? Number(options.cursor) : 0
+    const limit = options.limit ?? 1000
+    const page = names.slice(start, start + limit)
+    const done = start + limit >= names.length
+    return {
+      keys: page.map((name) => ({ name, metadata: this.store.get(name)?.metadata })),
+      list_complete: done,
+      cursor: done ? undefined : String(start + limit),
+    }
+  }
+}
+
 /** A fresh database with every migration applied and the demo sources removed. */
 export function testEnv(overrides: Partial<Bindings> = {}): TestEnv {
   const db = new DatabaseSync(":memory:")
@@ -119,6 +177,8 @@ export function testEnv(overrides: Partial<Bindings> = {}): TestEnv {
   ).run(TEST_USER_ID, JSON.stringify(DEFAULT_PREFILTER.keep), JSON.stringify(DEFAULT_PREFILTER.drop))
   return {
     DB: new FakeD1(db) as unknown as D1Database,
+    OAUTH_KV: new FakeKV() as unknown as KVNamespace,
+    PUBLIC_URL: "https://jobradar.test",
     ADMIN_TOKEN: "test",
     ...overrides,
   }

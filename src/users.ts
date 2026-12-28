@@ -118,19 +118,24 @@ export async function resolveAuth(env: Bindings, token: string): Promise<AuthUse
   }
 }
 
-type UserRow = AuthUser & { token: string | null; auto_run: number | boolean }
+type UserRow = AuthUser & { token: string | null; auto_run: number | boolean; mcp: number | boolean }
 
 function asUser(row: UserRow): ManagedUser {
-  return { ...row, token: row.token || null, auto_run: row.auto_run === 1 || row.auto_run === true }
+  return {
+    ...row,
+    token: row.token || null,
+    auto_run: row.auto_run === 1 || row.auto_run === true,
+    mcp: row.mcp === 1 || row.mcp === true,
+  }
 }
 
 export async function listUsers(env: Bindings): Promise<ManagedUser[]> {
-  const rows = await env.DB.prepare(`SELECT id, name, role, token, auto_run FROM users ORDER BY id`).all<UserRow>()
+  const rows = await env.DB.prepare(`SELECT id, name, role, token, auto_run, mcp FROM users ORDER BY id`).all<UserRow>()
   return rows.results.map(asUser)
 }
 
 export async function getUser(env: Bindings, id: number): Promise<ManagedUser | null> {
-  const row = await env.DB.prepare(`SELECT id, name, role, token, auto_run FROM users WHERE id = ?`)
+  const row = await env.DB.prepare(`SELECT id, name, role, token, auto_run, mcp FROM users WHERE id = ?`)
     .bind(id)
     .first<UserRow>()
   return row ? asUser(row) : null
@@ -154,7 +159,7 @@ export async function createUser(
     )
       .bind(id, JSON.stringify(DEFAULT_PREFILTER.keep), JSON.stringify(DEFAULT_PREFILTER.drop))
       .run()
-    return { user: { id, name: clean, role: "user", token, auto_run: false } }
+    return { user: { id, name: clean, role: "user", token, auto_run: false, mcp: false } }
   } catch (error) {
     console.error("user create failed", error)
     return { error: pick("Couldn't create the user", "Не удалось создать пользователя") }
@@ -198,6 +203,23 @@ export async function setUserAutoRun(
   if (!user) return { error: "not found", status: 404 }
   await env.DB.prepare(`UPDATE users SET auto_run = ? WHERE id = ?`).bind(autoRun ? 1 : 0, id).run()
   return { user: { ...user, auto_run: autoRun } }
+}
+
+export async function setUserMcp(
+  env: Bindings,
+  id: number,
+  mcp: boolean,
+): Promise<{ user: ManagedUser } | { error: string; status: 404 }> {
+  const user = await getUser(env, id)
+  if (!user) return { error: "not found", status: 404 }
+  await env.DB.prepare(`UPDATE users SET mcp = ? WHERE id = ?`).bind(mcp ? 1 : 0, id).run()
+  return { user: { ...user, mcp } }
+}
+
+/** Whether the master has let this person connect their own AI through /mcp. */
+export async function mcpAllowed(env: Bindings, id: number): Promise<boolean> {
+  const row = await env.DB.prepare(`SELECT mcp FROM users WHERE id = ?`).bind(id).first<{ mcp: number }>()
+  return Number(row?.mcp) === 1
 }
 
 /**

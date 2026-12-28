@@ -41,20 +41,30 @@ function compareListings(
 
 /**
  * An open copy pointing at a closed primary is invisible. One open copy becomes
- * the primary; the rest follow it. A copy someone has acted on is never demoted.
+ * the primary; the rest follow it, the closed primary included, and whatever
+ * someone attached to them moves onto that one.
  */
 export async function releaseClosedPrimaries(env: Bindings, sourceId: number | null = null): Promise<string[]> {
   const promoted: string[] = []
   for (;;) {
-    const parents = await env.DB.prepare(
-      `SELECT p.id, p.first_seen_at FROM jobs p
-       WHERE p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
-         AND (? IS NULL OR p.source_id = ?)
-         AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
-       LIMIT 40`,
-    )
-      .bind(sourceId, sourceId)
-      .all<{ id: string; first_seen_at: string }>()
+    // "? IS NULL OR source_id = ?" kept SQLite off the source index, so every
+    // board run walked all closed jobs (230k rows) and helped push D1 into
+    // "overloaded". One board gets its own query on idx_jobs_source_closed.
+    const parents = await (
+      sourceId === null
+        ? env.DB.prepare(
+            `SELECT p.id, p.first_seen_at FROM jobs p
+             WHERE p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
+               AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
+             LIMIT 40`,
+          )
+        : env.DB.prepare(
+            `SELECT p.id, p.first_seen_at FROM jobs p INDEXED BY idx_jobs_source_closed
+             WHERE p.source_id = ? AND p.closed_at IS NOT NULL AND p.duplicate_of IS NULL
+               AND EXISTS (SELECT 1 FROM jobs c WHERE c.duplicate_of = p.id AND c.closed_at IS NULL)
+             LIMIT 40`,
+          ).bind(sourceId)
+    ).all<{ id: string; first_seen_at: string }>()
     if (parents.results.length === 0) break
     const parentIds = parents.results.map((row) => row.id)
     const parentSeen = new Map(parents.results.map((row) => [row.id, row.first_seen_at]))
@@ -90,17 +100,28 @@ export async function releaseClosedPrimaries(env: Bindings, sourceId: number | n
     const writes: D1PreparedStatement[] = []
     const raised: string[] = []
     for (const [parent, group] of byParent) {
-      const protectedChildren = group.filter((row) => guarded.has(row.id))
-      const pool = protectedChildren.length > 1 ? protectedChildren : group
-      const heir = [...pool].sort((a, b) => compareListings(a, b, guarded))[0]!
-      const standAlone = protectedChildren.length > 1 ? protectedChildren : [heir]
-      for (const row of standAlone) {
-        writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(row.id))
-        raised.push(row.id)
-      }
+      // One heir per opening. Verdicts are copied onto every copy, so several copies
+      // usually carry the same application; raising each of them split one opening
+      // into several in the lists. The other copies hand their verdicts and rounds over.
+      const heir = [...group].sort((a, b) => compareListings(a, b, guarded))[0]!
+      writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(heir.id))
+      raised.push(heir.id)
+      // The closed primary and its closed copies follow the heir too. Left as a
+      // primary, the closed row stays in Applied beside the heir, and when the heir
+      // closes in turn the next copy is raised: one opening, three rows (1Global).
+      writes.push(
+        env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE (id = ? OR duplicate_of = ?) AND id != ?`).bind(
+          heir.id,
+          parent,
+          parent,
+          heir.id,
+        ),
+      )
       for (const row of group) {
-        if (standAlone.some((item) => item.id === row.id)) continue
-        writes.push(env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE id = ?`).bind(heir.id, row.id))
+        if (row.id === heir.id) continue
+        if (!guarded.has(row.id)) continue
+        writes.push(inheritUserJobs(env, row.id, heir.id))
+        writes.push(env.DB.prepare(`UPDATE interview_stages SET job_id = ? WHERE job_id = ?`).bind(heir.id, row.id))
       }
       writes.push(inheritFirstSeen(env, parentSeen.get(parent) ?? heir.first_seen_at, heir.id))
       writes.push(inheritUserJobs(env, parent, heir.id))

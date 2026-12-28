@@ -53,6 +53,14 @@ export function Users({ onOpen }: { onOpen: (user: ManagedUser) => void }) {
     else replace(user)
   }
 
+  async function toggleMcp(user: ManagedUser) {
+    const next = !user.mcp
+    replace({ ...user, mcp: next })
+    const result = await run(() => api.updateUser(user.id, { mcp: next }))
+    if (result) replace(result.user)
+    else replace(user)
+  }
+
   async function toggleRole(user: ManagedUser) {
     const next = user.role === "master" ? "user" : "master"
     const label =
@@ -132,6 +140,15 @@ export function Users({ onOpen }: { onOpen: (user: ManagedUser) => void }) {
                     onChange={() => void toggleAutoRun(user)}
                   />
                   {t("In auto-run")}
+                </label>
+                <label className="set-auto" title={t("Lets this person connect their own AI to JobRadar")}>
+                  <input
+                    type="checkbox"
+                    checked={user.mcp}
+                    disabled={busy}
+                    onChange={() => void toggleMcp(user)}
+                  />
+                  MCP
                 </label>
                 <span className="set-user-actions">
                   {user.token !== null ? (

@@ -97,6 +97,7 @@ Sign-in is a personal token. The first login with `ADMIN_TOKEN`, while `users` i
 - **D1** (`job-scout`). Migrations in `migrations/` are applied by hand. They are not part of a code deploy.
 - **React + Vite** admin, two interfaces on the same API. The redesign at `/v2/` is the default: Today, Jobs, Applied, Profile, Stats, Guide, and for the master Resources (Sources, Found companies, Board overview), Settings and Lab. The previous admin stays at `/?classic`.
 - **Scoring:** Google Gemini or Nebius Token Factory (OpenAI-compatible). The master picks the provider, model and thinking level in Settings. Every model call is logged (tokens, timing) and shown under Settings → Model requests.
+- **MCP** at `/mcp` (Streamable HTTP, `@modelcontextprotocol/server`, stateless). A person's own AI reads and updates their postings, applications, interview stages and profile. The master enables it per user (Settings → Users → MCP). Clients sign in with OAuth 2.1 (`@cloudflare/workers-oauth-provider`, CIMD and DCR, grants in the `OAUTH_KV` namespace): the consent page at `/authorize` asks for the person's JobRadar token and which scopes to grant, and Profile → Your AI lists and revokes connections. Header-capable clients such as Claude Code can still send the JobRadar token directly. Tools call the same HTTP API in-process (`src/mcp/internal.ts`), so there is no second copy of the SQL.
 - **Cron** resumes a stalled cycle and starts a run when a slot of the master's Europe/Berlin schedule is due.
 
 ## Run locally
@@ -142,21 +143,44 @@ npx wrangler d1 migrations apply job-scout --remote
 
 The Arbeitsagentur key is public and lives in code.
 
-Every path except `/` and `/api/health` needs `Authorization: Bearer <personal token>`. Routes are mounted by domain from `src/routes/`. The contract is in [`docs/SPEC.md`](docs/SPEC.md).
+Every path except `/`, `/api/health` and the MCP sign-in paths (`/mcp`, `/authorize`, `/oauth/*`, `/.well-known/*`, which handle their own auth) needs `Authorization: Bearer <personal token>`. Routes are mounted by domain from `src/routes/`. The contract is in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## MCP
 
-**Next release.** Not in this Worker yet. Spec: the JobRadar MCP requirements (Oct 21, 2026).
+A person connects their own AI (Claude, ChatGPT, Cursor, Claude Code, any MCP client) to their JobRadar data. The address is the same for everyone: `<site>/mcp`, here `https://jobradar.kurdyukov-leo-ger.workers.dev/mcp` (`PUBLIC_URL`). The Guide's step "Connect your own AI" and Profile → "Your AI and JobRadar" show it.
 
-A separate Worker, `jobradar-mcp`, will sit beside this one and use the same D1. Claude connects over Streamable HTTP (`/mcp`) and logs in once with the person's existing JobRadar token (OAuth 2.1, PKCE, Dynamic Client Registration). `user_id` comes only from that token. No tool accepts it as an argument, and none of them run SQL.
+**Access.** Off by default. The master ticks MCP per person in Settings → Users (`users.mcp`, migration 0046). The flag is checked on every request, so unticking cuts a connected app off at once.
 
-Ten tools, five to read and five to write, all scoped to that person: search and list jobs, open one job, list applications, read the profile, set a status (`saved`, `applied`, `interview`, `rejected`, `ignored`), write `claude_comment`, save an `https` CV link, add an interview stage, update the profile. `new`, `notified` and `off_profile` stay owned by JobRadar. The catalog fields of `jobs` are readable. The old per-user columns still sitting on `jobs`, and `applied_history`, are not. CV files stay wherever the person keeps them. This server stores the link only.
+**Sign-in.** OAuth 2.1 through `@cloudflare/workers-oauth-provider` in this same Worker: PKCE S256, Client ID Metadata Documents and Dynamic Client Registration (`/oauth/register`), protected-resource metadata under `/.well-known/`. Grants live in the `OAUTH_KV` namespace. The consent page at `/authorize` (RU/EN) asks for the person's JobRadar token and which scopes to grant. Access tokens last 1 hour; refresh tokens up to 90 days, dropped after 30 idle days. Clients that can send a header, such as Claude Code, may pass the JobRadar token directly instead. `ADMIN_TOKEN` is not accepted on `/mcp`.
 
-This Worker has no MCP endpoint today. The earlier `/api/mcp` (read-only SQL) was removed: it accepted any personal token, so a regular user could read other people's rows, including `users.token`.
+**Scopes and tools.** A tool is offered only when its scope was granted. `user_id` comes only from the token; no tool takes it as an argument.
+
+| Scope | Tools |
+|---|---|
+| `jobs:read` | `search_jobs`, `get_job`, `list_pipeline`, `upcoming_interviews`, `get_stats`, `get_run_status` |
+| `profile:read` | `get_profile` |
+| `profile:write` | `update_profile` (profile text, title prefilter, company blacklist) |
+| `jobs:write` | `update_job` (status, notes, `append_claude_comment`), `add_interview_stage`, `update_interview_stage`, `delete_interview_stage`, `add_application`, `save_job_description` |
+
+The AI writes its notes to `claude_comment`, stamped `[label YYYY-MM-DD]`, and never to the person's own notes. Tools call the same HTTP API in-process (`src/mcp/internal.ts`), so there is no second copy of the SQL and every check of the API applies.
+
+- `get_run_status`: whether a collection run is going (status, phase, progress, `updated_at`) and the auto-run times with their time zone, so an AI waits for scoring to finish before it reviews.
+- `save_job_description`: stores a posting's text in `job_texts` only when JobRadar has none (NULL or empty). It never replaces a kept text. 200 to 40,000 characters, with an optional source URL appended.
+
+**Connections.** Profile → "Your AI and JobRadar" lists the apps a person connected and disconnects them (`GET` and `DELETE /api/mcp/connections`).
+
+The transport is stateless Streamable HTTP (`createMcpHandler` from `@modelcontextprotocol/server`), with no Durable Objects. There are no per-user rate limits: each person's AI runs on their own subscription.
+
+### Job review task for your own AI
+
+Guide → "Connect your own AI" → **Copy the review task** copies a ready task (`admin/src/v2/review-task.ts`) that a person pastes into their own AI. It holds no one's personal data and uses only the MCP tools above.
+
+- **Setup, once in a chat.** The AI asks whether to judge postings by the person's JobRadar profile. If the profile is empty, it runs the shared profile prompt (Settings, loaded when the Guide opens, so edits there reach the task) as an interview and saves the result with `update_profile` after the person confirms. Then it asks about base CVs and personal rules, suggests a schedule from `get_run_status`, and hands back the filled task for a scheduled task (or creates one, if the app can).
+- **Every run.** Waits for the collection run, takes new unreviewed postings above the score threshold, skips reposts of what the person applied to, judges fit against the profile, writes a verdict with `append_claude_comment` (label `auto-review`, so the next run skips it), saves missing descriptions, makes tailored CV copies for the best ones (`cv_url`) and finds the link on the company's own site. It never changes status or notes, never applies and sends nothing. No mailbox in this version.
 
 ## Limits
 
 - A scoring or ingest hop has to finish inside the Worker `waitUntil` budget (about 30 seconds). Lab walks stop starting new work at 25 seconds and hand the run back.
 - Lab runs at most 300 trials, 4 at a time. A model that answers slower than the hop is dropped and retried up to 3 times, then marked `timeout`.
 - The Telegram digest is off.
-- Account deletion, a privacy policy, and revoking an MCP grant are part of the MCP release, not this one.
+- Account deletion and a privacy policy are not built yet.

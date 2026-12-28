@@ -146,6 +146,21 @@ export function AppliedIllo() {
   )
 }
 
+export function AiIllo() {
+  const t = useT()
+  return (
+    <Frame>
+      <span className="run-title">{t("Connect Claude to JobRadar?")}</span>
+      <span className="muted mono" style={{ fontSize: 11 }}>…workers.dev/mcp</span>
+      <span className="guide-item">☑ {t("Read jobs and applications")}</span>
+      <span className="guide-item">☑ {t("Change statuses and notes")}</span>
+      <span className="btn btn-primary btn-sm guide-fake-disabled" style={{ alignSelf: "flex-start" }}>
+        {t("Allow")}
+      </span>
+    </Frame>
+  )
+}
+
 export function LabIllo() {
   const t = useT()
   const model = (color: string, mean: number, delta: string, far: boolean, flip: boolean, repeats: number[]) => (

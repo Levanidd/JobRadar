@@ -1,9 +1,10 @@
 import type { Context } from "hono"
 
 import { currentUser } from "../auth"
-import { excludeBlockedCompaniesForUser } from "../settings"
+import { passesPrefilter } from "../prefilter"
+import { excludeBlockedCompaniesForUser, resolveUserPrefilter } from "../settings"
 import type { JobStatus } from "../../shared/domain"
-import type { AppEnv } from "../types"
+import type { AppEnv, Bindings } from "../types"
 
 export type Ctx = Context<AppEnv>
 
@@ -12,7 +13,7 @@ export const JOB_COLUMNS = `j.id, j.source_id, j.company, j.company_key, j.title
   j.posted_at, j.first_seen_at, j.last_seen_at, j.changed_at, j.salary_min, j.salary_max, j.salary_currency,
   j.duplicate_of,
   uj.score, uj.score_reason, uj.flags, COALESCE(uj.status, 'new') AS status,
-  uj.applied_at, uj.viewed_at, uj.later_at, uj.interviewed_at`
+  uj.applied_at, uj.viewed_at, uj.later_at, uj.interviewed_at, (uj.job_id IS NOT NULL) AS has_row`
 
 /** A posting is only ever shown with the source that carries it and this user's verdict. */
 export const JOB_SOURCE = `FROM jobs j
@@ -40,7 +41,7 @@ export function jobOrder(c: Ctx): string {
 }
 
 /** These statuses exist only on a user_jobs row, so the list can start there. */
-const ROW_STATUSES = new Set<string>(["notified", "saved", "applied", "interview", "rejected", "ignored", "off_profile"] satisfies JobStatus[])
+const ROW_STATUSES = new Set<string>(["notified", "saved", "applied", "interview", "rejected", "ignored"] satisfies JobStatus[])
 
 /**
  * True when every matching posting has a user_jobs row. Unscored postings
@@ -74,11 +75,23 @@ export async function jobFilters(c: Ctx, withCompanies: boolean, anchored = fals
   binds.push(...blocked.binds)
   // A user_jobs row is always present on that path, and status itself is NOT NULL.
   const statusExpr = anchored ? "uj.status" : "COALESCE(uj.status, 'new')"
+  // Only a title that passed this person's prefilter gets a row (the scoring
+  // pass walks new postings and creates it). No row means the title was dropped,
+  // or the posting is too fresh to have been walked yet: neither is listed.
+  // "any" (and the off_profile pile) bring those postings back: a dropped title
+  // is computed on the fly by markDroppedTitles, not stored.
+  const wanted = c.req.query("status")
+  if (!anchored && wanted !== "any" && wanted !== "off_profile") clauses.push("uj.job_id IS NOT NULL")
 
   // Nothing is dropped from the list for good: the default view hides what the
   // prefilter and the user set aside, `any` brings the whole pile back.
   const status = c.req.query("status")
-  if (status && status !== "any") {
+  if (status === "off_profile") {
+    // Parked rows from before titles stopped getting rows, and postings with no
+    // row at all. A posting with no row that passes was only not walked yet:
+    // markDroppedTitles tells the two apart and the caller drops the rest.
+    clauses.push(`(uj.status = 'off_profile' OR uj.job_id IS NULL)`)
+  } else if (status && status !== "any") {
     clauses.push(`${statusExpr} = ?`)
     binds.push(status)
   } else if (!status) {
@@ -198,4 +211,26 @@ export async function appliedFilters(c: Ctx, options: { company?: boolean } = {}
   if (interviewed === "yes") clauses.push("uj.interviewed_at IS NOT NULL")
   if (interviewed === "no") clauses.push("uj.interviewed_at IS NULL")
   return { clauses: clauses.join(" AND "), binds }
+}
+
+/**
+ * A posting with no user_jobs row either failed this person's title prefilter
+ * (no row is stored for that any more) or is too fresh to have been walked.
+ * Shows the first as off_profile, the way a parked row used to read, and
+ * removes the has_row helper column from every row.
+ */
+export async function markDroppedTitles<T extends Record<string, unknown>>(
+  env: Bindings,
+  userId: number,
+  rows: T[],
+): Promise<T[]> {
+  const bare = rows.filter((row) => !Number(row.has_row))
+  const rules = bare.length > 0 ? await resolveUserPrefilter(env, userId) : null
+  for (const row of rows) {
+    if (rules && !Number(row.has_row) && !passesPrefilter(String(row.title ?? ""), rules)) {
+      Object.assign(row, { status: "off_profile", score: null })
+    }
+    delete row.has_row
+  }
+  return rows
 }
