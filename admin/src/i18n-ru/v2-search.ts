@@ -2,13 +2,10 @@
 export const ru: Record<string, string> = {
   Search: "Поиск",
   Reset: "Сбросить",
+  "The whole database, including postings off your profile. Closed ones show when the box is ticked.":
+    "Вся база, включая вакансии вне вашего профиля. Закрытые видны, если отметить галочку.",
+  "Show closed": "Показывать закрытые",
   "Title of the posting": "Название вакансии",
-  "The whole database: open and closed postings, including the ones off your profile.":
-    "Вся база: открытые и закрытые вакансии, в том числе вне вашего профиля.",
-  Posting: "Вакансия",
-  "Open and closed": "Все вакансии",
-  "Open only": "Открытые",
-  "Closed only": "Закрытые",
   "Last 3 months": "За 3 месяца",
   "Last year": "За год",
   "My marks": "Мои отметки",

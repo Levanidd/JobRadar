@@ -11,7 +11,6 @@ import { JobPanel, inPipeline } from "../JobPanel"
 import { MultiPick, NOTHING_PICKED, type Picked } from "../MultiPick"
 import { Empty, Icon, Score, Skeletons, ago } from "../ui"
 
-type State = "" | "open" | "closed"
 type Mine = "" | "marked" | "applied" | "untouched"
 type Tier = "" | "watchlist" | "discovery"
 
@@ -19,7 +18,8 @@ type Prefs = {
   title: Picked
   company: Picked
   location: Picked
-  state: State
+  /** Closed postings stay out of the results unless this is ticked. */
+  show_closed: boolean
   /** Days back from today; 0 is any time. */
   added_days: number
   tier: Tier
@@ -27,7 +27,7 @@ type Prefs = {
   dir: "desc" | "asc"
 }
 
-const DEFAULT_PREFS: Prefs = { title: NOTHING_PICKED, company: NOTHING_PICKED, location: NOTHING_PICKED, state: "", added_days: 0, tier: "", mine: "", dir: "desc" }
+const DEFAULT_PREFS: Prefs = { title: NOTHING_PICKED, company: NOTHING_PICKED, location: NOTHING_PICKED, show_closed: false, added_days: 0, tier: "", mine: "", dir: "desc" }
 
 const ADDED_DAYS = [0, 7, 30, 90, 365]
 
@@ -42,7 +42,7 @@ function revivePrefs(raw: unknown): Prefs | undefined {
     title: revivePicked(stored.title),
     company: revivePicked(stored.company),
     location: revivePicked(stored.location),
-    state: pick(stored.state, ["", "open", "closed"] as const, ""),
+    show_closed: stored.show_closed === true,
     added_days: ADDED_DAYS.includes(Number(stored.added_days)) ? Number(stored.added_days) : 0,
     tier: pick(stored.tier, ["", "watchlist", "discovery"] as const, ""),
     mine: pick(stored.mine, ["", "marked", "applied", "untouched"] as const, ""),
@@ -75,7 +75,7 @@ function toFilters(prefs: Prefs): SearchFilters {
     company_in: prefs.company.values,
     location: prefs.location.texts,
     location_in: prefs.location.values,
-    state: prefs.state || undefined,
+    state: prefs.show_closed ? undefined : "open",
     added_from: prefs.added_days ? daysAgo(prefs.added_days) : undefined,
     tier: prefs.tier || undefined,
     mine: prefs.mine || undefined,
@@ -212,18 +212,17 @@ export function Search() {
               </button>
             ) : null}
           </div>
-          <p className="muted search-hint">{t("The whole database: open and closed postings, including the ones off your profile.")}</p>
+          <p className="muted search-hint">{t("The whole database, including postings off your profile. Closed ones show when the box is ticked.")}</p>
           <div className="search-fields">
             <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} onChange={(next) => update("title", next)} />
             <MultiPick field="company" label={t("Company")} picked={prefs.company} onChange={(next) => update("company", next)} />
             <MultiPick field="location" label={t("Location")} picked={prefs.location} onChange={(next) => update("location", next)} />
           </div>
           <div className="filters">
-            <select className="select" aria-label={t("Posting")} value={prefs.state} onChange={(event) => update("state", event.target.value as State)}>
-              <option value="">{t("Open and closed")}</option>
-              <option value="open">{t("Open only")}</option>
-              <option value="closed">{t("Closed only")}</option>
-            </select>
+            <label className={`check-chip${prefs.show_closed ? " on" : ""}`}>
+              <input type="checkbox" checked={prefs.show_closed} onChange={(event) => update("show_closed", event.target.checked)} />
+              {t("Show closed")}
+            </label>
             <select
               className="select"
               aria-label={t("Added")}
