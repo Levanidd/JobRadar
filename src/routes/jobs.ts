@@ -44,7 +44,7 @@ type DuplicateListing = {
 
 async function loadJobDetail(env: AppEnv["Bindings"], userId: number, id: string) {
   const row = await env.DB.prepare(
-    `SELECT ${JOB_COLUMNS}, ${JOB_DESCRIPTION} AS description, uj.notes, uj.cv_url, uj.claude_comment, s.tier, s.label as source_label
+    `SELECT ${JOB_COLUMNS}, j.closed_at, ${JOB_DESCRIPTION} AS description, uj.notes, uj.cv_url, uj.claude_comment, s.tier, s.label as source_label
      ${JOB_SOURCE}
      ${JOB_TEXT_JOIN}
      WHERE j.id = ?`,

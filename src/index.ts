@@ -10,6 +10,7 @@ import { jobs } from "./routes/jobs"
 import { lab } from "./routes/lab"
 import { profile } from "./routes/profile"
 import { run } from "./routes/run"
+import { search } from "./routes/search"
 import { sources } from "./routes/sources"
 import { stats } from "./routes/stats"
 import { users } from "./routes/users"
@@ -54,6 +55,7 @@ app.route("/", mcpApi)
 app.route("/", sources)
 app.route("/", discovery)
 app.route("/", jobs)
+app.route("/", search)
 app.route("/", stats)
 app.route("/", profile)
 app.route("/", run)

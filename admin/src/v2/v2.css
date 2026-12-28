@@ -679,6 +679,21 @@ button:disabled {
   max-width: 150px;
 }
 
+.search-hint {
+  margin: -4px 0 0;
+  font-size: 12px;
+}
+
+.search-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-fields .input {
+  width: 100%;
+}
+
 .filter-chip {
   display: inline-flex;
   align-items: center;

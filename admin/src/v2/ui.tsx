@@ -9,6 +9,7 @@ import type { Job } from "../types"
 
 export type IconName =
   | "home"
+  | "search"
   | "briefcase"
   | "check-circle"
   | "chart"
@@ -72,6 +73,12 @@ const PATHS: Record<IconName, ReactNode> = {
   flask: <path d="M9 3h6M10 3v6L4.5 18.5A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.5L14 9V3M7 15h10" />,
   book: <path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2zM4 19V5" />,
   play: <path d="M7 4v16l13-8z" fill="currentColor" stroke="none" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </>
+  ),
   refresh: <path d="M20 12a8 8 0 1 1-2.3-5.7L20 8M20 3v5h-5" />,
   moon: <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />,
   sun: (
