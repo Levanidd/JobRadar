@@ -21,6 +21,11 @@ export const ru: Record<string, string> = {
   "Try fewer words or another filter.": "Попробуйте меньше слов или другой фильтр.",
   Closed: "Закрыта",
   "{count} found": "Найдено: {count}",
+  Any: "любые",
+  Clear: "Очистить",
+  "Type to filter": "Начните вводить…",
+  "Contains «{text}»": "Содержит «{text}»",
+  "Couldn't load the list": "Не удалось загрузить список",
   "{search} looks through the whole database by title, company and location, closed postings and the ones off your profile included.":
     "{search} ищет по всей базе: по названию, компании и локации, включая закрытые вакансии и те, что вне профиля.",
 }
