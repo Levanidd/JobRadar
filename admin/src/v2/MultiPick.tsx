@@ -25,8 +25,11 @@ export function MultiPick({
   label,
   picked,
   onChange,
+  withClosed = false,
 }: {
   field: SearchField
+  /** List values of closed postings too («Show closed» is ticked). */
+  withClosed?: boolean
   label: string
   picked: Picked
   onChange: (next: Picked) => void
@@ -45,7 +48,7 @@ export function MultiPick({
     setFailed(false)
     const id = window.setTimeout(() => {
       api
-        .searchOptions(field, query)
+        .searchOptions(field, query, withClosed)
         .then((result) => {
           if (live) setOptions(result.options)
         })
@@ -57,7 +60,7 @@ export function MultiPick({
       live = false
       window.clearTimeout(id)
     }
-  }, [open, query, field])
+  }, [open, query, field, withClosed])
 
   useEffect(() => {
     if (!open) return

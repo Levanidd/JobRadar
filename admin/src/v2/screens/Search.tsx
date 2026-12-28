@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { api, type SearchFilters } from "../../api"
 import { useAction, useApp, useLoader } from "../../app-context"
@@ -30,6 +30,23 @@ type Prefs = {
 const DEFAULT_PREFS: Prefs = { title: NOTHING_PICKED, company: NOTHING_PICKED, location: NOTHING_PICKED, show_closed: false, added_days: 0, tier: "", mine: "", dir: "desc" }
 
 const ADDED_DAYS = [0, 7, 30, 90, 365]
+
+/**
+ * Filters settle this long before a search goes out. Every search walks the
+ * whole catalog when the filter is rare, so ticking five boxes in a row must
+ * send one search, not five.
+ */
+const SETTLE_MS = 700
+
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (Object.is(value, settled)) return
+    const id = window.setTimeout(() => setSettled(value), delay)
+    return () => window.clearTimeout(id)
+  }, [value, settled, delay])
+  return settled
+}
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : fallback
@@ -101,7 +118,7 @@ export function Search() {
   const generation = useRef(0)
   const previous = useRef(new Map<string, JobStatus>())
 
-  const filterKey = JSON.stringify(toFilters(prefs))
+  const filterKey = useSettled(JSON.stringify(toFilters(prefs)), SETTLE_MS)
 
   const load = useCallback(
     async (silent = false) => {
@@ -214,9 +231,9 @@ export function Search() {
           </div>
           <p className="muted search-hint">{t("The whole database, including postings off your profile. Closed ones show when the box is ticked.")}</p>
           <div className="search-fields">
-            <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} onChange={(next) => update("title", next)} />
-            <MultiPick field="company" label={t("Company")} picked={prefs.company} onChange={(next) => update("company", next)} />
-            <MultiPick field="location" label={t("Location")} picked={prefs.location} onChange={(next) => update("location", next)} />
+            <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} withClosed={prefs.show_closed} onChange={(next) => update("title", next)} />
+            <MultiPick field="company" label={t("Company")} picked={prefs.company} withClosed={prefs.show_closed} onChange={(next) => update("company", next)} />
+            <MultiPick field="location" label={t("Location")} picked={prefs.location} withClosed={prefs.show_closed} onChange={(next) => update("location", next)} />
           </div>
           <div className="filters">
             <label className={`check-chip${prefs.show_closed ? " on" : ""}`}>

@@ -6,12 +6,14 @@ import { pickSources, upsertJobs, type SourcePolicy } from "../src/ingest"
 import { dueSlot, maybeAutoRun, sanitizeTimes, saveSchedule } from "../src/schedule"
 import type { RawJob, SourceRow } from "../src/types"
 import { DEFAULT_PREFILTER, passesPrefilter } from "../src/prefilter"
+import { forgetSearchOptions } from "../src/search-options"
 import { TEST_USER_ID, one, testEnv, type TestEnv } from "./helpers/d1"
 
 let env: TestEnv
 
 beforeEach(() => {
   env = testEnv()
+  forgetSearchOptions()
 })
 
 async function call(
@@ -1328,6 +1330,32 @@ describe("search", () => {
       { value: "Product Owner Payments", jobs: 1 },
     ])
     expect((await call("/api/search/options?field=notes")).status).toBe(400)
+  })
+
+  it("leaves closed postings out of the search and the dropdowns unless asked", async () => {
+    const id = await seedCatalog()
+    await env.DB.prepare(`UPDATE jobs SET closed_at = datetime('now') WHERE id = ?`).bind(id["3"]).run()
+    expect(ids((await call("/api/search?state=open")).body)).toEqual([id["1"], id["2"]].sort())
+    expect((await call("/api/search/options?field=company")).body.options).toEqual([{ value: "Acme GmbH", jobs: 2 }])
+    expect((await call("/api/search/options?field=company&closed=1")).body.options).toEqual([
+      { value: "Acme GmbH", jobs: 2 },
+      { value: "Zeta 100% Bank", jobs: 1 },
+    ])
+  })
+
+  it("counts dropdown values once and serves later typing from the cache", async () => {
+    await seedCatalog()
+    const prepare = vi.spyOn(env.DB, "prepare")
+    await call("/api/search/options?field=company")
+    await call("/api/search/options?field=company&q=acme")
+    await call("/api/search/options?field=company&q=ZETA")
+    const scans = prepare.mock.calls.filter(([sql]) => String(sql).includes("GROUP BY"))
+    expect(scans).toHaveLength(1)
+    expect((await call("/api/search/options?field=company&q=ZETA")).body.options).toEqual([{ value: "Zeta 100% Bank", jobs: 1 }])
+    // Another isolate finds the counts in KV and does not scan either.
+    forgetSearchOptions()
+    await call("/api/search/options?field=company&q=acme")
+    expect(prepare.mock.calls.filter(([sql]) => String(sql).includes("GROUP BY"))).toHaveLength(1)
   })
 
   it("pages through results", async () => {
