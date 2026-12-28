@@ -1306,6 +1306,30 @@ describe("search", () => {
     expect(ids((await call("/api/search?mine=untouched")).body)).toEqual([])
   })
 
+  it("matches any picked value or typed text within a field", async () => {
+    const id = await seedCatalog()
+    const exact = encodeURIComponent("Senior Product Manager")
+    expect(ids((await call(`/api/search?title_in=${exact}`)).body)).toEqual([id["1"]])
+    // Exact means exact: a part of a title is not a picked value.
+    expect(ids((await call("/api/search?title_in=Product")).body)).toEqual([])
+    expect(ids((await call(`/api/search?title_in=${exact}&title=backend`)).body)).toEqual([id["1"], id["2"]].sort())
+    expect(ids((await call("/api/search?company_in=Acme%20GmbH&company_in=Zeta%20100%25%20Bank&location=munich")).body)).toEqual([id["2"]])
+    expect(ids((await call("/api/search?location=berlin&location=munich")).body)).toEqual([id["1"], id["2"], id["3"]].sort())
+  })
+
+  it("offers the most frequent values that contain the typed text", async () => {
+    await seedCatalog()
+    expect((await call("/api/search/options?field=company")).body.options).toEqual([
+      { value: "Acme GmbH", jobs: 2 },
+      { value: "Zeta 100% Bank", jobs: 1 },
+    ])
+    expect((await call("/api/search/options?field=location&q=ber")).body.options).toEqual([{ value: "Berlin", jobs: 2 }])
+    expect((await call("/api/search/options?field=title&q=product%20owner")).body.options).toEqual([
+      { value: "Product Owner Payments", jobs: 1 },
+    ])
+    expect((await call("/api/search/options?field=notes")).status).toBe(400)
+  })
+
   it("pages through results", async () => {
     await seedCatalog()
     const first = await call("/api/search?limit=2")

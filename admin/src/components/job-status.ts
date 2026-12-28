@@ -14,7 +14,9 @@ const STATUS_TEXT: Record<JobStatus, { en: string; ru: string }> = {
 
 /** Labels follow the UI language. Callers re-render because the app shell subscribes to it. */
 export function statusLabel(status: JobStatus): string {
-  return STATUS_TEXT[status][getLang()]
+  // The database holds a few rows with statuses that are not in the list any
+  // more (such as "viewed"); show the raw word instead of crashing the screen.
+  return STATUS_TEXT[status]?.[getLang()] ?? String(status)
 }
 
 /** @deprecated Read through statusLabel so the language switch updates the text. */

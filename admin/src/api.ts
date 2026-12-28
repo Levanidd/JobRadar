@@ -150,11 +150,16 @@ function jobQuery(filters: JobFilters): string {
   return query ? `?${query}` : ""
 }
 
-/** The whole catalog: open and closed, on the profile or not. Words in a field must all match. */
+/** The whole catalog: open and closed, on the profile or not. */
 export type SearchFilters = {
-  title?: string
-  company?: string
-  location?: string
+  /** Typed text: every word must appear. Several texts in one field: any may match. */
+  title?: string[]
+  company?: string[]
+  location?: string[]
+  /** Exact values picked in a dropdown; any may match, as may the typed text. */
+  title_in?: string[]
+  company_in?: string[]
+  location_in?: string[]
   state?: "open" | "closed"
   added_from?: string
   added_to?: string
@@ -165,11 +170,15 @@ export type SearchFilters = {
   offset?: number
 }
 
+export type SearchField = "title" | "company" | "location"
+
 function searchQuery(filters: SearchFilters): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(filters)) {
-    if (value === undefined || value === "" || value === 0) continue
-    params.set(key, String(value).trim())
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === undefined || item === "" || item === 0) continue
+      params.append(key, String(item))
+    }
   }
   const query = params.toString()
   return query ? `?${query}` : ""
@@ -269,6 +278,12 @@ export const api = {
 
   search(filters: SearchFilters): Promise<{ jobs: Job[]; has_more: boolean; next_offset: number }> {
     return request(`/search${searchQuery(filters)}`)
+  },
+
+  searchOptions(field: SearchField, q: string): Promise<{ options: Array<{ value: string; jobs: number }> }> {
+    const params = new URLSearchParams({ field })
+    if (q.trim()) params.set("q", q.trim())
+    return request(`/search/options?${params.toString()}`)
   },
 
   jobCompanies(filters: JobFilters, q?: string): Promise<{ companies: CompanyFacet[] }> {

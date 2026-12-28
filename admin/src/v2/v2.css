@@ -1747,3 +1747,143 @@ button:disabled {
   font-size: 12px;
   color: var(--tx-2);
 }
+
+/* ── Search dropdowns ──────────────────────────────────────────────────── */
+
+.pick {
+  position: relative;
+}
+
+.pick-trigger {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 32px 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  color: var(--tx);
+  font-size: 13px;
+  text-align: left;
+}
+
+.pick-trigger > svg {
+  position: absolute;
+  right: 10px;
+  top: 11px;
+  color: var(--tx-3, currentColor);
+}
+
+.pick.open .pick-trigger,
+.pick-trigger.has-value {
+  border-color: var(--violet-tx);
+}
+
+.pick-label {
+  flex: none;
+  font-weight: 500;
+}
+
+.pick-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--violet-tx);
+}
+
+.pick-summary.faint {
+  color: inherit;
+}
+
+.pick-clear {
+  position: absolute;
+  right: 30px;
+  top: 6px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: var(--violet-bg);
+  color: var(--violet-tx);
+}
+
+.pick-trigger.has-value {
+  padding-right: 60px;
+}
+
+.pick-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card, var(--bg));
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
+}
+
+.pick-pop .input {
+  width: 100%;
+}
+
+.pick-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.pick-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pick-option:hover {
+  background: var(--card-2);
+}
+
+.pick-option input {
+  flex: none;
+  accent-color: var(--violet-tx);
+}
+
+.pick-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pick-contains .pick-value {
+  color: var(--violet-tx);
+  font-weight: 500;
+}
+
+.pick-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--tx-3, inherit);
+  opacity: 0.7;
+}
+
+.pick-note {
+  padding: 8px;
+  font-size: 12px;
+}

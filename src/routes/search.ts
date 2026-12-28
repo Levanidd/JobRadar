@@ -31,6 +31,22 @@ function terms(raw: string | undefined): string[] {
     .slice(0, TERMS_MAX)
 }
 
+const FIELDS = [
+  ["title", "j.title"],
+  ["company", "j.company"],
+  ["location", "j.location"],
+] as const
+
+const PICKED_MAX = 50
+
+/** Exact values picked in a dropdown; each may come as its own param. */
+function picked(raw: string[] | undefined): string[] {
+  return (raw ?? [])
+    .map((value) => value.slice(0, 300))
+    .filter((value) => value.trim() !== "")
+    .slice(0, PICKED_MAX)
+}
+
 function day(raw: string | undefined): string | null {
   const value = (raw ?? "").trim()
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : null
@@ -48,15 +64,22 @@ search.get("/api/search", async (c) => {
   const clauses = ["j.duplicate_of IS NULL"]
   const binds: (string | number)[] = []
 
-  for (const [param, column] of [
-    ["title", "j.title"],
-    ["company", "j.company"],
-    ["location", "j.location"],
-  ] as const) {
-    for (const word of terms(q(param))) {
-      clauses.push(`${column} LIKE ? ESCAPE '\\'`)
-      binds.push(contains(word))
+  // Within a field, any picked entry may match: exact values from the
+  // dropdown (`company_in`) or typed text (`company`, every word somewhere).
+  for (const [param, column] of FIELDS) {
+    const options: string[] = []
+    const exact = picked(c.req.queries(`${param}_in`))
+    if (exact.length > 0) {
+      options.push(`${column} IN (SELECT value FROM json_each(?))`)
+      binds.push(JSON.stringify(exact))
     }
+    for (const typed of (c.req.queries(param) ?? []).slice(0, PICKED_MAX)) {
+      const words = terms(typed)
+      if (words.length === 0) continue
+      options.push(`(${words.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" AND ")})`)
+      binds.push(...words.map(contains))
+    }
+    if (options.length > 0) clauses.push(options.length === 1 ? options[0] : `(${options.join(" OR ")})`)
   }
 
   const state = q("state")
@@ -133,4 +156,31 @@ search.get("/api/search", async (c) => {
     has_more: ids.length === limit,
     next_offset: nextOffset,
   })
+})
+
+const OPTIONS_LIMIT = 30
+
+/**
+ * Values for a dropdown: the most frequent titles, companies or locations
+ * among primaries that contain the typed text. A plain table scan (~0.3 s on
+ * 235 k rows) beat every index the planner picked for this.
+ */
+search.get("/api/search/options", async (c) => {
+  const field = FIELDS.find(([param]) => param === c.req.query("field"))
+  if (!field) return c.json({ error: "field must be title, company or location" }, 400)
+  const column = field[1]
+  const words = terms(c.req.query("q"))
+  const where = [`j.duplicate_of IS NULL`, `${column} IS NOT NULL`, `${column} != ''`]
+  where.push(...words.map(() => `${column} LIKE ? ESCAPE '\\'`))
+  const rows = await c.env.DB.prepare(
+    `SELECT ${column} AS value, COUNT(*) AS jobs
+     FROM jobs j NOT INDEXED
+     WHERE ${where.join(" AND ")}
+     GROUP BY ${column}
+     ORDER BY jobs DESC, value
+     LIMIT ${OPTIONS_LIMIT}`,
+  )
+    .bind(...words.map(contains))
+    .all<{ value: string; jobs: number }>()
+  return c.json({ options: rows.results })
 })

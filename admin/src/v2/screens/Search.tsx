@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
 
 import { api, type SearchFilters } from "../../api"
 import { useAction, useApp, useLoader } from "../../app-context"
@@ -8,6 +8,7 @@ import { useT } from "../../i18n"
 import { usePersistentState } from "../../persist"
 import type { Job, JobStatus } from "../../types"
 import { JobPanel, inPipeline } from "../JobPanel"
+import { MultiPick, NOTHING_PICKED, type Picked } from "../MultiPick"
 import { Empty, Icon, Score, Skeletons, ago } from "../ui"
 
 type State = "" | "open" | "closed"
@@ -15,9 +16,9 @@ type Mine = "" | "marked" | "applied" | "untouched"
 type Tier = "" | "watchlist" | "discovery"
 
 type Prefs = {
-  title: string
-  company: string
-  location: string
+  title: Picked
+  company: Picked
+  location: Picked
   state: State
   /** Days back from today; 0 is any time. */
   added_days: number
@@ -26,7 +27,7 @@ type Prefs = {
   dir: "desc" | "asc"
 }
 
-const DEFAULT_PREFS: Prefs = { title: "", company: "", location: "", state: "", added_days: 0, tier: "", mine: "", dir: "desc" }
+const DEFAULT_PREFS: Prefs = { title: NOTHING_PICKED, company: NOTHING_PICKED, location: NOTHING_PICKED, state: "", added_days: 0, tier: "", mine: "", dir: "desc" }
 
 const ADDED_DAYS = [0, 7, 30, 90, 365]
 
@@ -37,17 +38,27 @@ function pick<T extends string>(value: unknown, allowed: readonly T[], fallback:
 function revivePrefs(raw: unknown): Prefs | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined
   const stored = raw as Record<string, unknown>
-  const text = (key: string) => (typeof stored[key] === "string" ? (stored[key] as string) : "")
   return {
-    title: text("title"),
-    company: text("company"),
-    location: text("location"),
+    title: revivePicked(stored.title),
+    company: revivePicked(stored.company),
+    location: revivePicked(stored.location),
     state: pick(stored.state, ["", "open", "closed"] as const, ""),
     added_days: ADDED_DAYS.includes(Number(stored.added_days)) ? Number(stored.added_days) : 0,
     tier: pick(stored.tier, ["", "watchlist", "discovery"] as const, ""),
     mine: pick(stored.mine, ["", "marked", "applied", "untouched"] as const, ""),
     dir: stored.dir === "asc" ? "asc" : "desc",
   }
+}
+
+const strings = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string" && item.trim() !== "").slice(0, 50) : []
+
+/** The first version stored one typed text per field; it comes back as a ticked «contains». */
+function revivePicked(raw: unknown): Picked {
+  if (typeof raw === "string") return raw.trim() ? { values: [], texts: [raw.trim()] } : NOTHING_PICKED
+  if (!raw || typeof raw !== "object") return NOTHING_PICKED
+  const stored = raw as Record<string, unknown>
+  return { values: strings(stored.values), texts: strings(stored.texts) }
 }
 
 function daysAgo(days: number): string {
@@ -58,9 +69,12 @@ function daysAgo(days: number): string {
 
 function toFilters(prefs: Prefs): SearchFilters {
   return {
-    title: prefs.title.trim() || undefined,
-    company: prefs.company.trim() || undefined,
-    location: prefs.location.trim() || undefined,
+    title: prefs.title.texts,
+    title_in: prefs.title.values,
+    company: prefs.company.texts,
+    company_in: prefs.company.values,
+    location: prefs.location.texts,
+    location_in: prefs.location.values,
     state: prefs.state || undefined,
     added_from: prefs.added_days ? daysAgo(prefs.added_days) : undefined,
     tier: prefs.tier || undefined,
@@ -70,15 +84,12 @@ function toFilters(prefs: Prefs): SearchFilters {
 }
 
 const PAGE_SIZE = 50
-const TYPING_PAUSE_MS = 450
 
 export function Search() {
   const t = useT()
   const run = useAction()
   const { notify } = useApp()
   const [prefs, setPrefs] = usePersistentState<Prefs>("v2.search", DEFAULT_PREFS, revivePrefs)
-  // Typed text waits for a pause before it reaches the database; the selects apply at once.
-  const [typed, setTyped] = useState({ title: prefs.title, company: prefs.company, location: prefs.location })
   const [jobs, setJobs] = useState<Job[] | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [nextOffset, setNextOffset] = useState(0)
@@ -89,11 +100,6 @@ export function Search() {
   const [scoring, setScoring] = useState<string | null>(null)
   const generation = useRef(0)
   const previous = useRef(new Map<string, JobStatus>())
-
-  useEffect(() => {
-    const id = window.setTimeout(() => setPrefs((prev) => ({ ...prev, ...typed })), TYPING_PAUSE_MS)
-    return () => window.clearTimeout(id)
-  }, [typed, setPrefs])
 
   const filterKey = JSON.stringify(toFilters(prefs))
 
@@ -187,14 +193,9 @@ export function Search() {
     setPrefs((prev) => ({ ...prev, [key]: value }))
   }
 
-  function type(key: keyof typeof typed, value: string) {
-    setTyped((prev) => ({ ...prev, [key]: value }))
-  }
-
-  const touched = JSON.stringify({ ...prefs, ...typed }) !== JSON.stringify(DEFAULT_PREFS)
+  const touched = JSON.stringify(prefs) !== JSON.stringify(DEFAULT_PREFS)
 
   function reset() {
-    setTyped({ title: "", company: "", location: "" })
     setPrefs(DEFAULT_PREFS)
   }
 
@@ -213,30 +214,9 @@ export function Search() {
           </div>
           <p className="muted search-hint">{t("The whole database: open and closed postings, including the ones off your profile.")}</p>
           <div className="search-fields">
-            <input
-              className="input"
-              type="search"
-              placeholder={t("Title of the posting")}
-              aria-label={t("Title of the posting")}
-              value={typed.title}
-              onChange={(event) => type("title", event.target.value)}
-            />
-            <input
-              className="input"
-              type="search"
-              placeholder={t("Company")}
-              aria-label={t("Company")}
-              value={typed.company}
-              onChange={(event) => type("company", event.target.value)}
-            />
-            <input
-              className="input"
-              type="search"
-              placeholder={t("Location")}
-              aria-label={t("Location")}
-              value={typed.location}
-              onChange={(event) => type("location", event.target.value)}
-            />
+            <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} onChange={(next) => update("title", next)} />
+            <MultiPick field="company" label={t("Company")} picked={prefs.company} onChange={(next) => update("company", next)} />
+            <MultiPick field="location" label={t("Location")} picked={prefs.location} onChange={(next) => update("location", next)} />
           </div>
           <div className="filters">
             <select className="select" aria-label={t("Posting")} value={prefs.state} onChange={(event) => update("state", event.target.value as State)}>
@@ -337,10 +317,7 @@ export function Search() {
               onToggleLater: () => void toggleLater(current),
               onToggleViewed: () => void toggleViewed(current),
               onRescore: () => void rescore(current),
-              onOpenCompany: (job) => {
-                setTyped((prev) => ({ ...prev, company: job.company }))
-                setPrefs((prev) => ({ ...prev, company: job.company }))
-              },
+              onOpenCompany: (job) => update("company", { values: [job.company], texts: [] }),
               onOpenJob: (id) => void open(id),
               onJob: (job) => {
                 setDetail(job)
