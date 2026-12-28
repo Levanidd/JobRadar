@@ -2,6 +2,7 @@ import { Hono } from "hono"
 
 import { currentUser } from "../auth"
 import { placeholders } from "../db"
+import { searchOptions } from "../search-options"
 import type { AppEnv } from "../types"
 import { JOB_COLUMNS, markDroppedTitles } from "./job-query"
 
@@ -121,18 +122,25 @@ search.get("/api/search", async (c) => {
   }
 
   const dir = q("dir") === "asc" ? "ASC" : "DESC"
-  // idx_jobs_primary covers primaries by first_seen_at, so the newest page
-  // stops scanning as soon as it has enough matches.
-  const ordered = await c.env.DB.prepare(
-    `SELECT j.id
-     FROM jobs j INDEXED BY idx_jobs_primary
-     ${sourceJoin}
-     WHERE ${clauses.join(" AND ")}
-     ORDER BY j.first_seen_at ${dir}, j.id
-     LIMIT ? OFFSET ?`,
-  )
-    .bind(...binds, limit, offset)
-    .all<{ id: string }>()
+  // idx_jobs_search holds primaries by first_seen_at with every column the
+  // filters read, so the walk stays in the index and the newest page stops as
+  // soon as it has enough matches. Until migration 0047 is applied the older,
+  // narrower idx_jobs_primary does the same walk through the table rows.
+  const page = (index: string) =>
+    c.env.DB.prepare(
+      `SELECT j.id
+       FROM jobs j INDEXED BY ${index}
+       ${sourceJoin}
+       WHERE ${clauses.join(" AND ")}
+       ORDER BY j.first_seen_at ${dir}, j.id
+       LIMIT ? OFFSET ?`,
+    )
+      .bind(...binds, limit, offset)
+      .all<{ id: string }>()
+  const ordered = await page("idx_jobs_search").catch((error: unknown) => {
+    if (!String(error).includes("no such index")) throw error
+    return page("idx_jobs_primary")
+  })
   const ids = ordered.results.map((row) => row.id)
   const nextOffset = offset + ids.length
   if (ids.length === 0) return c.json({ jobs: [], has_more: false, next_offset: nextOffset })
@@ -162,25 +170,12 @@ const OPTIONS_LIMIT = 30
 
 /**
  * Values for a dropdown: the most frequent titles, companies or locations
- * among primaries that contain the typed text. A plain table scan (~0.3 s on
- * 235 k rows) beat every index the planner picked for this.
+ * among primaries that contain the typed text. Counted once and cached
+ * (src/search-options.ts), never per keystroke.
  */
 search.get("/api/search/options", async (c) => {
   const field = FIELDS.find(([param]) => param === c.req.query("field"))
   if (!field) return c.json({ error: "field must be title, company or location" }, 400)
-  const column = field[1]
-  const words = terms(c.req.query("q"))
-  const where = [`j.duplicate_of IS NULL`, `${column} IS NOT NULL`, `${column} != ''`]
-  where.push(...words.map(() => `${column} LIKE ? ESCAPE '\\'`))
-  const rows = await c.env.DB.prepare(
-    `SELECT ${column} AS value, COUNT(*) AS jobs
-     FROM jobs j NOT INDEXED
-     WHERE ${where.join(" AND ")}
-     GROUP BY ${column}
-     ORDER BY jobs DESC, value
-     LIMIT ${OPTIONS_LIMIT}`,
-  )
-    .bind(...words.map(contains))
-    .all<{ value: string; jobs: number }>()
-  return c.json({ options: rows.results })
+  const options = await searchOptions(c.env, field[0], terms(c.req.query("q")), OPTIONS_LIMIT)
+  return c.json({ options })
 })

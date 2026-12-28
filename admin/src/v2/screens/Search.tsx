@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { api, type SearchFilters } from "../../api"
 import { useAction, useApp, useLoader } from "../../app-context"
@@ -30,6 +30,23 @@ type Prefs = {
 const DEFAULT_PREFS: Prefs = { title: NOTHING_PICKED, company: NOTHING_PICKED, location: NOTHING_PICKED, show_closed: false, added_days: 0, tier: "", mine: "", dir: "desc" }
 
 const ADDED_DAYS = [0, 7, 30, 90, 365]
+
+/**
+ * Filters settle this long before a search goes out. Every search walks the
+ * whole catalog when the filter is rare, so ticking five boxes in a row must
+ * send one search, not five.
+ */
+const SETTLE_MS = 700
+
+function useSettled<T>(value: T, delay: number): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    if (Object.is(value, settled)) return
+    const id = window.setTimeout(() => setSettled(value), delay)
+    return () => window.clearTimeout(id)
+  }, [value, settled, delay])
+  return settled
+}
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : fallback
@@ -101,7 +118,7 @@ export function Search() {
   const generation = useRef(0)
   const previous = useRef(new Map<string, JobStatus>())
 
-  const filterKey = JSON.stringify(toFilters(prefs))
+  const filterKey = useSettled(JSON.stringify(toFilters(prefs)), SETTLE_MS)
 
   const load = useCallback(
     async (silent = false) => {
