@@ -231,9 +231,9 @@ export function Search() {
           </div>
           <p className="muted search-hint">{t("The whole database, including postings off your profile. Closed ones show when the box is ticked.")}</p>
           <div className="search-fields">
-            <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} onChange={(next) => update("title", next)} />
-            <MultiPick field="company" label={t("Company")} picked={prefs.company} onChange={(next) => update("company", next)} />
-            <MultiPick field="location" label={t("Location")} picked={prefs.location} onChange={(next) => update("location", next)} />
+            <MultiPick field="title" label={t("Title of the posting")} picked={prefs.title} withClosed={prefs.show_closed} onChange={(next) => update("title", next)} />
+            <MultiPick field="company" label={t("Company")} picked={prefs.company} withClosed={prefs.show_closed} onChange={(next) => update("company", next)} />
+            <MultiPick field="location" label={t("Location")} picked={prefs.location} withClosed={prefs.show_closed} onChange={(next) => update("location", next)} />
           </div>
           <div className="filters">
             <label className={`check-chip${prefs.show_closed ? " on" : ""}`}>

@@ -1332,6 +1332,17 @@ describe("search", () => {
     expect((await call("/api/search/options?field=notes")).status).toBe(400)
   })
 
+  it("leaves closed postings out of the search and the dropdowns unless asked", async () => {
+    const id = await seedCatalog()
+    await env.DB.prepare(`UPDATE jobs SET closed_at = datetime('now') WHERE id = ?`).bind(id["3"]).run()
+    expect(ids((await call("/api/search?state=open")).body)).toEqual([id["1"], id["2"]].sort())
+    expect((await call("/api/search/options?field=company")).body.options).toEqual([{ value: "Acme GmbH", jobs: 2 }])
+    expect((await call("/api/search/options?field=company&closed=1")).body.options).toEqual([
+      { value: "Acme GmbH", jobs: 2 },
+      { value: "Zeta 100% Bank", jobs: 1 },
+    ])
+  })
+
   it("counts dropdown values once and serves later typing from the cache", async () => {
     await seedCatalog()
     const prepare = vi.spyOn(env.DB, "prepare")

@@ -122,10 +122,11 @@ search.get("/api/search", async (c) => {
   }
 
   const dir = q("dir") === "asc" ? "ASC" : "DESC"
-  // idx_jobs_search holds primaries by first_seen_at with every column the
-  // filters read, so the walk stays in the index and the newest page stops as
-  // soon as it has enough matches. Until migration 0047 is applied the older,
-  // narrower idx_jobs_primary does the same walk through the table rows.
+  // By default closed postings are not even walked: idx_jobs_search_open holds
+  // only open primaries. Both search indexes carry every column the filters
+  // read, so the walk stays in the index and the newest page stops as soon as
+  // it has its 50 matches. Until migration 0047 is applied the older, narrower
+  // indexes do the same walk through the table rows.
   const page = (index: string) =>
     c.env.DB.prepare(
       `SELECT j.id
@@ -137,9 +138,10 @@ search.get("/api/search", async (c) => {
     )
       .bind(...binds, limit, offset)
       .all<{ id: string }>()
-  const ordered = await page("idx_jobs_search").catch((error: unknown) => {
+  const openOnly = state === "open"
+  const ordered = await page(openOnly ? "idx_jobs_search_open" : "idx_jobs_search").catch((error: unknown) => {
     if (!String(error).includes("no such index")) throw error
-    return page("idx_jobs_primary")
+    return page(openOnly ? "idx_jobs_live" : "idx_jobs_primary")
   })
   const ids = ordered.results.map((row) => row.id)
   const nextOffset = offset + ids.length
@@ -170,12 +172,14 @@ const OPTIONS_LIMIT = 30
 
 /**
  * Values for a dropdown: the most frequent titles, companies or locations
- * among primaries that contain the typed text. Counted once and cached
+ * among primaries that contain the typed text; open postings only unless
+ * `closed=1` (the «Show closed» box). Counted once and cached
  * (src/search-options.ts), never per keystroke.
  */
 search.get("/api/search/options", async (c) => {
   const field = FIELDS.find(([param]) => param === c.req.query("field"))
   if (!field) return c.json({ error: "field must be title, company or location" }, 400)
-  const options = await searchOptions(c.env, field[0], terms(c.req.query("q")), OPTIONS_LIMIT)
+  const scope = c.req.query("closed") === "1" ? "all" : "open"
+  const options = await searchOptions(c.env, field[0], scope, terms(c.req.query("q")), OPTIONS_LIMIT)
   return c.json({ options })
 })
