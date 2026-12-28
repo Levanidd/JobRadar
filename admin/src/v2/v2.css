@@ -1896,3 +1896,26 @@ button:disabled {
   padding: 8px;
   font-size: 12px;
 }
+
+.check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--input);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.check-chip.on {
+  border-color: var(--violet-tx);
+  color: var(--violet-tx);
+}
+
+.check-chip input {
+  margin: 0;
+  accent-color: var(--violet-tx);
+}
