@@ -4,7 +4,7 @@ import type { AuthUser, Cycle } from "../types"
 import type { Theme } from "./theme"
 import { Icon } from "./ui"
 
-export type Screen = "today" | "jobs" | "applied" | "profile" | "stats" | "resources" | "settings" | "lab" | "guide"
+export type Screen = "today" | "search" | "jobs" | "applied" | "profile" | "stats" | "resources" | "settings" | "lab" | "guide"
 
 /** Screens only the master sees. Anyone else who lands on one goes back to Today. */
 export const MASTER_SCREENS: Screen[] = ["resources", "settings", "lab"]
@@ -98,6 +98,7 @@ export function Sidebar({
       </div>
       <div className="nav-group">
         {item("today", "Today", "home")}
+        {item("search", "Search", "search")}
         {item("jobs", "Jobs", "briefcase")}
         {item("applied", "Applied", "check-circle")}
         {item("profile", "Profile", "person")}

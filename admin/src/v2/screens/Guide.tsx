@@ -1,10 +1,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 
+import { api } from "../../api"
 import { useApp } from "../../app-context"
 import { useT } from "../../i18n"
+import { reviewTask } from "../review-task"
 import type { Screen } from "../Sidebar"
+import { Icon } from "../ui"
+import { copyText } from "./settings/format"
 import "../guide.css"
-import { AppliedIllo, CardIllo, FeedIllo, LabIllo, ProfileIllo, RunIllo, SourcesIllo } from "./guide/Illustrations"
+import { AiIllo, AppliedIllo, CardIllo, FeedIllo, LabIllo, ProfileIllo, RunIllo, SourcesIllo } from "./guide/Illustrations"
 
 type Step = {
   /** Stable id: the section is `guide-<key>` and the contents link `#guide/<key>`. */
@@ -39,8 +43,33 @@ function reducedMotion(): boolean {
 
 export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
   const t = useT()
-  const { me } = useApp()
+  const { me, notify } = useApp()
   const master = me?.role === "master"
+  // The MCP address is one for everyone: this same Worker, path /mcp.
+  const mcpLink = `${window.location.origin}/mcp`
+
+  // Loaded up front: Safari lets a click write to the clipboard only with the text already at hand.
+  const [profilePrompt, setProfilePrompt] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .profilePrompt()
+      .then((result) => live && setProfilePrompt(result.prompt ?? ""))
+      .catch(() => live && setProfilePrompt(""))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  async function copyReviewTask() {
+    if (profilePrompt === null) {
+      notify(t("Still loading, try again in a second"), "error")
+      return
+    }
+    if (await copyText(reviewTask(mcpLink, profilePrompt))) {
+      notify(t("Task copied. Paste it into a chat with your AI"), "ok")
+    } else notify(t("Clipboard unavailable"), "error")
+  }
 
   const go = (screen: Screen, label: string) => (
     <a
@@ -127,6 +156,9 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
           hidden: t("Hidden jobs"),
           restore: t("Return to the list"),
         }),
+        tx("{search} looks through the whole database by title, company and location, closed postings and the ones off your profile included.", {
+          search: go("search", t("Search")),
+        }),
       ],
       illo: <FeedIllo />,
     },
@@ -173,6 +205,42 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
       illo: <AppliedIllo />,
     },
     {
+      key: "ai",
+      short: t("Your AI"),
+      title: t("Connect your own AI"),
+      lead: tx("Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is the same for everyone: {link}. It is also in {profile} → “{card}”, with a copy button.", {
+        link: <code>{mcpLink}</code>,
+        profile: go("profile", t("Profile")),
+        card: t("Your AI and JobRadar"),
+      }),
+      bullets: [
+        master
+          ? t("The master turns it on per person: Settings → Users → the MCP tick. Without it the connection is refused.")
+          : t("The master turns it on for you. Until then the card in Profile says so."),
+        t("Claude (web, desktop or phone): Settings → Connectors → Add custom connector, paste the link and press Connect."),
+        t("A JobRadar page opens: enter your JobRadar token and tick what the AI may do. The token stays with JobRadar."),
+        tx("Claude Code: {command}, then {mcp} to sign in.", {
+          command: <code>claude mcp add --transport http jobradar {mcpLink}</code>,
+          mcp: <code>/mcp</code>,
+        }),
+        t("ChatGPT, Cursor and other apps: add a remote MCP server with the same link; they sign in the same way."),
+        t("Then ask in the chat: “Show my best new jobs this week”, “Mark Acme as applied and add the screening on Friday”. The AI sees only your data and writes its own notes into Claude's comment, not into yours."),
+        <>
+          {tx("Create a job review task in your AI: “{copy}” copies a ready task. Paste it into a chat with your AI once. It asks whether to judge jobs by your JobRadar profile and, if the profile is empty, fills it in with you through a few questions. Then it reviews new jobs on a schedule: a verdict in Claude's comment, a CV for the best ones, the link on the company's site.", {
+            copy: t("Copy the review task"),
+          })}
+          <div style={{ marginTop: 8 }}>
+            <button type="button" className="btn btn-sm" onClick={() => void copyReviewTask()}>
+              <Icon name="copy" size={14} />
+              {t("Copy the review task")}
+            </button>
+          </div>
+        </>,
+        tx("“{disconnect}” on the Profile card cuts an app off at once.", { disconnect: t("Disconnect") }),
+      ],
+      illo: <AiIllo />,
+    },
+    {
       key: "lab",
       master: true,
       short: t("Lab"),
@@ -189,7 +257,7 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
       illo: <LabIllo />,
     },
   ]
-  // Steps 3 and 7 are master screens that nobody else can open, so they are left out and the rest renumbered.
+  // Steps 3 and 8 are master screens that nobody else can open, so they are left out and the rest renumbered.
   const steps = all.filter((step) => master || !step.master)
 
   const [active, setActive] = useState(steps[0].key)
@@ -259,7 +327,7 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
         <h1 className="greeting">{t("How to use JobRadar")}</h1>
         <p className="guide-sub muted">
           {master
-            ? t("From the first run to comparing models. Steps 3 and 7 are for the master only; the rest is for everyone.")
+            ? t("From the first run to comparing models. Steps 3 and 8 are for the master only; the rest is for everyone.")
             : t("From the first run to applications and interviews.")}
         </p>
       </header>

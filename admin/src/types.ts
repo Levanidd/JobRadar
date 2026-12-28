@@ -30,6 +30,8 @@ export type Job = {
   posted_at: string | null
   first_seen_at: string
   last_seen_at: string
+  /** Set on a posting that left its board. The search and the card return it; the job list never shows closed ones. */
+  closed_at?: string | null
   changed_at?: string | null
   salary_min?: number | null
   salary_max?: number | null
@@ -472,4 +474,12 @@ export type LabRunInput = {
   repeats: number
   seed: number
   candidates: LabCandidateInput[]
+}
+
+/** The master's contacts, copied from a job card with one click. Empty string = not set. */
+export type PersonalData = {
+  email: string
+  linkedin: string
+  phone: string
+  github: string
 }

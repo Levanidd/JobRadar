@@ -47,11 +47,11 @@ describe("places", () => {
     expect(locationKey("Staffbase GmbH, Chemnitz")).toBe("chemnitz")
     expect(locationKey("Apaleo HQ")).toBe("")
     expect(locationKey("3 Locations")).toBe("")
-    expect(locationKey("Berlin, Berlin, Germany; Berlin")).toBe("berlin+germany")
-    expect(locationKey("Berlin, Germany; Berlin")).toBe("berlin+germany")
-    expect(locationKey("Berlin, DEU")).toBe("berlin+germany")
-    expect(locationKey("Berlin, BE, Germany")).toBe("berlin+germany")
-    expect(locationKey("München, BY, Germany")).toBe("germany+munich")
+    expect(locationKey("Berlin, Berlin, Germany; Berlin")).toBe("berlin")
+    expect(locationKey("Berlin, Germany; Berlin")).toBe("berlin")
+    expect(locationKey("Berlin, DEU")).toBe("berlin")
+    expect(locationKey("Berlin, BE, Germany")).toBe("berlin")
+    expect(locationKey("München, BY, Germany")).toBe("munich")
     expect(locationKey("Berlin, Germany")).toBe(locationKey("Berlin, BE, Germany"))
     expect(locationKey("UK / Bulgaria / Malta / South Africa / Spain; Remote")).toBe(
       "bulgaria+malta+south africa+spain+uk",
@@ -170,9 +170,9 @@ describe("dedup group", () => {
   })
 
   it("joins a blank place only when the group has one location", () => {
-    expect(blankPlaceKey(["berlin+germany"])).toBe("berlin+germany")
-    expect(blankPlaceKey(["berlin+germany", "berlin+germany", ""])).toBe("berlin+germany")
-    expect(blankPlaceKey(["berlin+germany", "london+uk"])).toBeNull()
+    expect(blankPlaceKey(["berlin"])).toBe("berlin")
+    expect(blankPlaceKey(["berlin", "berlin", ""])).toBe("berlin")
+    expect(blankPlaceKey(["berlin", "london"])).toBeNull()
     expect(blankPlaceKey(["", ""])).toBeNull()
   })
 
@@ -235,15 +235,17 @@ describe("dedup group", () => {
 
 describe("locationKey", () => {
   it("treats the same city spelled with a country code as one place", () => {
-    const berlin = "berlin+germany"
+    const berlin = "berlin"
     expect(locationKey("Berlin, Germany; Berlin")).toBe(berlin)
     expect(locationKey("Berlin, Germany")).toBe(berlin)
     expect(locationKey("Berlin, DEU")).toBe(berlin)
+    expect(locationKey("Berlin")).toBe(locationKey("Berlin, Germany"))
+    expect(locationKey("Berlin; Spain")).toBe("berlin+spain")
   })
 
   it("keeps different cities apart, including a remote country", () => {
-    expect(locationKey("London, UK")).toBe("london+uk")
-    expect(locationKey("London, United Kingdom")).toBe("london+uk")
+    expect(locationKey("London, UK")).toBe("london")
+    expect(locationKey("London, United Kingdom")).toBe("london")
     expect(locationKey("New York, NY")).toBe("new york")
     expect(locationKey("NYC")).toBe("new york")
     expect(locationKey("Remote (Germany)")).toBe("germany")
@@ -261,9 +263,9 @@ describe("locationKey", () => {
 describe("dedupKey", () => {
   it("includes the place, and omits it only when the place is unknown", () => {
     const role = "Senior Product Manager, Payments"
-    expect(dedupKey("Navan", role, "Berlin, Germany")).toBe("navan|senior product manager payments|berlin+germany")
-    expect(dedupKey("Navan", role, "London, UK; London")).toBe("navan|senior product manager payments|london+uk")
-    expect(dedupKey("Navan", role, "London, United Kingdom")).toBe("navan|senior product manager payments|london+uk")
+    expect(dedupKey("Navan", role, "Berlin, Germany")).toBe("navan|senior product manager payments|berlin")
+    expect(dedupKey("Navan", role, "London, UK; London")).toBe("navan|senior product manager payments|london")
+    expect(dedupKey("Navan", role, "London, United Kingdom")).toBe("navan|senior product manager payments|london")
     expect(dedupKey("Navan", role, "New York, NY")).toBe("navan|senior product manager payments|new york")
     expect(dedupKey("Navan", role)).toBe("navan|senior product manager payments")
     expect(dedupKey("Navan", role, "Berlin, Germany")).not.toBe(dedupKey("Navan", role, "London, UK"))

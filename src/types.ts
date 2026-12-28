@@ -91,4 +91,8 @@ export type Bindings = {
   ADZUNA_APP_ID?: string
   ADZUNA_APP_KEY?: string
   ENVIRONMENT?: string
+  /** OAuth grants, codes and tokens for /mcp (workers-oauth-provider). */
+  OAUTH_KV: KVNamespace
+  /** Public origin, the OAuth issuer and the base of the MCP URL. Defaults to the workers.dev address. */
+  PUBLIC_URL?: string
 }

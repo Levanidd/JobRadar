@@ -5,12 +5,13 @@ import type { ManagedUser } from "../../types"
 import type { Screen } from "../Sidebar"
 import "../settings.css"
 import { AutoRunSettings } from "./settings/AutoRun"
+import { DedupRekey } from "./settings/Dedup"
 import { ModelUsageLog, RunLog } from "./settings/Logs"
 import { ModelPicker, ProfilePromptEditor } from "./settings/Model"
 import { UserProfile } from "./settings/UserProfile"
 import { Users } from "./settings/Users"
 
-type SectionId = "ai" | "auto" | "log" | "usage" | "users"
+type SectionId = "ai" | "auto" | "log" | "usage" | "users" | "dedup"
 
 const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "ai", label: "AI" },
@@ -18,6 +19,7 @@ const SECTIONS: Array<{ id: SectionId; label: string }> = [
   { id: "log", label: "Run log" },
   { id: "usage", label: "Model requests" },
   { id: "users", label: "Users" },
+  { id: "dedup", label: "Duplicates" },
 ]
 
 /** `#settings/log` keeps the screen in the hash and names the section after it. */
@@ -157,6 +159,10 @@ export function Settings(_props: { onScreen: (screen: Screen) => void }) {
             )}
           >
             <Users onOpen={openSubject} />
+          </Section>
+
+          <Section id="dedup" title={t("Duplicates")}>
+            <DedupRekey />
           </Section>
         </div>
       </div>

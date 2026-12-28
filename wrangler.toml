@@ -1,7 +1,9 @@
 name = "jobradar"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
-compatibility_flags = ["nodejs_compat"]
+# global_fetch_strictly_public: OAuth fetches client metadata documents (CIMD)
+# from the public internet only, never through this zone.
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 # Assets are matched first; anything without a file match (i.e. /api/*) hits the Worker.
 [assets]
@@ -12,6 +14,11 @@ binding = "DB"
 database_name = "job-scout"
 database_id = "111a2873-66df-4e82-850f-4b812282577e"
 
+# OAuth grants, codes and tokens for /mcp (src/mcp/oauth.ts). Stored hashed.
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "5a42e5e1974e4eaa842263f0593d7686"
+
 # Manual start: admin "Run" → POST /api/run. Every minute cron continues
 # a cycle that waitUntil dropped mid-walk (25s without progress), and starts
 # one when a slot of the master's auto-run schedule comes due (src/schedule.ts).
@@ -20,6 +27,8 @@ crons = ["* * * * *"]
 
 [vars]
 ENVIRONMENT = "development"
+# OAuth issuer and the MCP URL people paste into their AI client.
+PUBLIC_URL = "https://jobradar.kurdyukov-leo-ger.workers.dev"
 
 # wrangler secret put:
 # ADMIN_TOKEN

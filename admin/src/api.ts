@@ -32,6 +32,7 @@ import type {
   Tier,
   AuthUser,
   ManagedUser,
+  PersonalData,
 } from "./types"
 
 const STORAGE_KEY = "jobradar.token"
@@ -93,6 +94,13 @@ function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, { method: "POST", body: body ? JSON.stringify(body) : undefined })
 }
 
+/** Whether this person may connect their own AI, the URL to paste, and the apps connected so far. */
+export type McpConnections = {
+  enabled: boolean
+  url: string
+  connections: Array<{ id: string; client: string; domain: string | null; scope: string[]; created_at: string }>
+}
+
 export type JobSort =
   | "applied"
   | "viewed"
@@ -142,6 +150,40 @@ function jobQuery(filters: JobFilters): string {
   return query ? `?${query}` : ""
 }
 
+/** The whole catalog: open and closed, on the profile or not. */
+export type SearchFilters = {
+  /** Typed text: every word must appear. Several texts in one field: any may match. */
+  title?: string[]
+  company?: string[]
+  location?: string[]
+  /** Exact values picked in a dropdown; any may match, as may the typed text. */
+  title_in?: string[]
+  company_in?: string[]
+  location_in?: string[]
+  state?: "open" | "closed"
+  added_from?: string
+  added_to?: string
+  tier?: "watchlist" | "discovery"
+  mine?: "marked" | "applied" | "untouched"
+  dir?: "asc" | "desc"
+  limit?: number
+  offset?: number
+}
+
+export type SearchField = "title" | "company" | "location"
+
+function searchQuery(filters: SearchFilters): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (item === undefined || item === "" || item === 0) continue
+      params.append(key, String(item))
+    }
+  }
+  const query = params.toString()
+  return query ? `?${query}` : ""
+}
+
 /** Every job PATCH answers with the fields the list and the detail card show. */
 export type JobPatch = {
   ok: true
@@ -163,12 +205,26 @@ function patchJob(
 }
 
 export const api = {
+  /** One batch of the dedup rekey: phase "keys" rewrites keys, "links" unlinks copies in other places. Master only. */
+  rekeyDedup(phase: "keys" | "links", after: number, limit = 200) {
+    return post<{ phase: string; after: number; updated?: number; unlinked?: number; reset?: number }>(
+      `/jobs/rekey-dedup?phase=${phase}&after=${after}&limit=${limit}`,
+    )
+  },
   async verify(): Promise<AuthUser> {
     return request("/me")
   },
 
   me(): Promise<AuthUser> {
     return request("/me")
+  },
+
+  personal(): Promise<PersonalData> {
+    return request("/me/personal")
+  },
+
+  savePersonal(data: PersonalData): Promise<PersonalData> {
+    return request("/me/personal", { method: "PUT", body: JSON.stringify(data) })
   },
 
   users(): Promise<{ users: ManagedUser[] }> {
@@ -181,7 +237,7 @@ export const api = {
 
   updateUser(
     id: number,
-    body: { name?: string; role?: AuthUser["role"]; auto_run?: boolean },
+    body: { name?: string; role?: AuthUser["role"]; auto_run?: boolean; mcp?: boolean },
   ): Promise<{ user: ManagedUser }> {
     return request(`/users/${id}`, { method: "PATCH", body: JSON.stringify(body) })
   },
@@ -218,6 +274,16 @@ export const api = {
 
   jobs(filters: JobFilters): Promise<{ jobs: Job[]; has_more: boolean; next_offset: number }> {
     return request(`/jobs${jobQuery(filters)}`)
+  },
+
+  search(filters: SearchFilters): Promise<{ jobs: Job[]; has_more: boolean; next_offset: number }> {
+    return request(`/search${searchQuery(filters)}`)
+  },
+
+  searchOptions(field: SearchField, q: string): Promise<{ options: Array<{ value: string; jobs: number }> }> {
+    const params = new URLSearchParams({ field })
+    if (q.trim()) params.set("q", q.trim())
+    return request(`/search/options?${params.toString()}`)
   },
 
   jobCompanies(filters: JobFilters, q?: string): Promise<{ companies: CompanyFacet[] }> {
@@ -520,6 +586,14 @@ export const api = {
 
   retryLabRun(id: number, trialIds?: number[]): Promise<{ run: LabRun }> {
     return post(`/lab/runs/${id}/retry`, trialIds ? { trial_ids: trialIds } : {})
+  },
+
+  mcpConnections(): Promise<McpConnections> {
+    return request("/mcp/connections")
+  },
+
+  revokeMcpConnection(id: string): Promise<{ ok: true }> {
+    return request(`/mcp/connections/${encodeURIComponent(id)}`, { method: "DELETE" })
   },
 
   deleteLabRun(id: number): Promise<{ ok: true }> {

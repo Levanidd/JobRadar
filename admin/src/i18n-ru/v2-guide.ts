@@ -2,8 +2,36 @@
 export const ru: Record<string, string> = {
   "Guide · {count} steps": "Инструкция · {count} шагов",
   "How to use JobRadar": "Как пользоваться JobRadar",
-  "From the first run to comparing models. Steps 3 and 7 are for the master only; the rest is for everyone.":
-    "От первого прогона до сравнения моделей. Шаги 3 и 7 нужны только мастеру, остальное — каждому.",
+  "From the first run to comparing models. Steps 3 and 8 are for the master only; the rest is for everyone.":
+    "От первого прогона до сравнения моделей. Шаги 3 и 8 нужны только мастеру, остальное — каждому.",
+
+  "Your AI": "Свой AI",
+  "Connect your own AI": "Подключи свой AI",
+  "Claude, ChatGPT and other AI apps can read your jobs and keep your applications for you. The link is the same for everyone: {link}. It is also in {profile} → “{card}”, with a copy button.":
+    "Claude, ChatGPT и другие AI-приложения могут читать твои вакансии и вести за тебя отклики. Ссылка одна для всех: {link}. Она же есть в «{profile}» → «{card}», с кнопкой копирования.",
+  "The master turns it on per person: Settings → Users → the MCP tick. Without it the connection is refused.":
+    "Мастер включает это каждому отдельно: Настройки → Пользователи → галочка MCP. Без неё подключение не пройдёт.",
+  "The master turns it on for you. Until then the card in Profile says so.":
+    "Включает это мастер. Пока не включил, карточка в Профиле так и пишет.",
+  "Claude (web, desktop or phone): Settings → Connectors → Add custom connector, paste the link and press Connect.":
+    "Claude (сайт, компьютер или телефон): Настройки → Коннекторы → Добавить свой коннектор, вставь ссылку и нажми «Подключить».",
+  "A JobRadar page opens: enter your JobRadar token and tick what the AI may do. The token stays with JobRadar.":
+    "Откроется страница JobRadar: введи свой токен JobRadar и отметь, что AI можно делать. Токен остаётся у JobRadar.",
+  "Claude Code: {command}, then {mcp} to sign in.": "Claude Code: {command}, затем {mcp}, чтобы войти.",
+  "ChatGPT, Cursor and other apps: add a remote MCP server with the same link; they sign in the same way.":
+    "ChatGPT, Cursor и другие приложения: добавь удалённый MCP-сервер по той же ссылке, вход такой же.",
+  "Then ask in the chat: “Show my best new jobs this week”, “Mark Acme as applied and add the screening on Friday”. The AI sees only your data and writes its own notes into Claude's comment, not into yours.":
+    "Дальше просто проси в чате: «Покажи лучшие новые вакансии за неделю», «Отметь отклик в Acme и добавь скрининг в пятницу». AI видит только твои данные и пишет свои заметки в комментарий Claude, а не в твои.",
+  "Create a job review task in your AI: “{copy}” copies a ready task. Paste it into a chat with your AI once. It asks whether to judge jobs by your JobRadar profile and, if the profile is empty, fills it in with you through a few questions. Then it reviews new jobs on a schedule: a verdict in Claude's comment, a CV for the best ones, the link on the company's site.":
+    "Создай задачу разбора вакансий в своём AI: «{copy}» копирует готовую задачу. Один раз вставь её в чат со своим AI. Он спросит, оценивать ли вакансии по твоему профилю в JobRadar, а если профиль пустой, заполнит его вместе с тобой по нескольким вопросам. Дальше он сам разбирает новые вакансии по расписанию: вердикт в комментарии Claude, CV для лучших, ссылка на сайте компании.",
+  "Copy the review task": "Скопировать задачу разбора",
+  "Still loading, try again in a second": "Ещё загружается, попробуй через секунду",
+  "Task copied. Paste it into a chat with your AI": "Задача скопирована. Вставь её в чат со своим AI",
+  "“{disconnect}” on the Profile card cuts an app off at once.": "«{disconnect}» в карточке Профиля сразу отключает приложение.",
+  "Connect Claude to JobRadar?": "Подключить Claude к JobRadar?",
+  "Read jobs and applications": "Читать вакансии и отклики",
+  "Change statuses and notes": "Менять статусы и заметки",
+  "Allow": "Разрешить",
   "From the first run to applications and interviews.": "От первого прогона до откликов и собесов.",
   Steps: "Шаги",
   "Step {n}:": "Шаг {n}:",

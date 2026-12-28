@@ -17,11 +17,15 @@
     "types": "wrangler types"
   },
   "dependencies": {
+    "@cloudflare/workers-oauth-provider": "^1.5.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "fast-xml-parser": "^5.2.5",
-    "hono": "^4.9.8"
+    "hono": "^4.9.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "latest",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^24.13.3",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",

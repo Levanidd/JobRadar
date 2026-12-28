@@ -1294,6 +1294,48 @@ describe("markMissingClosed", () => {
     )
     expect(verdict?.status).toBe("applied")
   })
+
+  it("keeps one row in Applied when the primary and then each heir close in turn", async () => {
+    const company = await addSource()
+    await upsertJobs(env, company, [job({ url: "https://boards.greenhouse.io/acme/jobs/1" })], new Set())
+    const all = await addSource({ kind: "query", provider: "arbeitnow", token: "*", label: "Arbeitnow · all" })
+    await upsertJobs(env, all, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+    const product = await addSource({ kind: "query", provider: "arbeitnow", token: "product", label: "Arbeitnow product" })
+    await upsertJobs(env, product, [job({ externalId: "9", url: "https://www.arbeitnow.com/jobs/acme" })], new Set())
+
+    const primary = await one<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of IS NULL`)
+    const ids = (await rows<{ id: string }>(env, `SELECT id FROM jobs`)).map((row) => row.id)
+    expect(ids).toHaveLength(3)
+    for (const id of ids) {
+      await env.DB.prepare(
+        `INSERT INTO user_jobs (user_id, job_id, status, applied_at) VALUES (?, ?, 'applied', '2026-11-13 14:41:02')`,
+      )
+        .bind(TEST_USER_ID, id)
+        .run()
+    }
+    await env.DB.prepare(`UPDATE jobs SET last_seen_at = '2026-10-01 00:00:00' WHERE id = ?`).bind(primary!.id).run()
+    await markMissingClosed(env, company, "2099-01-01 00:00:00")
+
+    // Then both board listings drop out, one after the other.
+    for (const source of [all, product]) {
+      await env.DB.prepare(
+        `UPDATE jobs SET last_seen_at = '2026-10-01 00:00:00', first_seen_at = '2026-09-01 00:00:00' WHERE source_id = ?`,
+      )
+        .bind(source.id)
+        .run()
+      await markMissingClosed(env, source, "2099-01-01 00:00:00")
+    }
+
+    const shown = await rows<{ id: string }>(
+      env,
+      `SELECT j.id FROM jobs j JOIN user_jobs uj ON uj.job_id = j.id
+       WHERE uj.user_id = ? AND uj.applied_at IS NOT NULL AND j.duplicate_of IS NULL`,
+      TEST_USER_ID,
+    )
+    expect(shown).toHaveLength(1)
+    const linked = await rows<{ id: string }>(env, `SELECT id FROM jobs WHERE duplicate_of = ?`, shown[0].id)
+    expect(linked).toHaveLength(2)
+  })
 })
 
 describe("archiveStaleSearchBoardJobs", () => {
@@ -1409,5 +1451,45 @@ describe("archiveStaleSearchBoardJobs", () => {
     expect(await one(env, `SELECT url FROM archive_jobs`)).toMatchObject({
       url: "https://himalayas.app/jobs/gone",
     })
+  })
+})
+
+describe("unlinkDedupBatch", () => {
+  it("gives a freed copy a fresh row and puts it back in the score window", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, first_seen_at, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, '2026-01-01 00:00:00', ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "London", "https://acme.example/c", "parent").run()
+    await env.DB.prepare(`INSERT INTO user_jobs (user_id, job_id, status, score) VALUES (?, 'parent', 'new', 70)`)
+      .bind(TEST_USER_ID)
+      .run()
+
+    const result = await unlinkDedupBatch(env, 0, 50)
+    expect(result.unlinked).toBe(1)
+
+    const child = await one<{ duplicate_of: string | null; first_seen_at: string }>(
+      env,
+      `SELECT duplicate_of, first_seen_at FROM jobs WHERE id = 'child'`,
+    )
+    expect(child?.duplicate_of).toBeNull()
+    expect((child?.first_seen_at ?? "") > "2026-01-01 00:00:00").toBe(true)
+    const row = await one<{ status: string; score: number | null }>(
+      env,
+      `SELECT status, score FROM user_jobs WHERE user_id = ? AND job_id = 'child'`,
+      TEST_USER_ID,
+    )
+    expect(row).toMatchObject({ status: "new", score: null })
+  })
+
+  it("keeps Berlin and Berlin, Germany linked", async () => {
+    const { unlinkDedupBatch } = await import("../src/dedup-rekey")
+    const source = await addSource()
+    const insert = `INSERT INTO jobs (id, source_id, external_id, company, company_key, title, location, url, duplicate_of)
+      VALUES (?, ?, ?, 'Acme GmbH', 'acme', 'Senior Product Manager', ?, ?, ?)`
+    await env.DB.prepare(insert).bind("parent", source.id, "p", "Berlin, Germany", "https://acme.example/p", null).run()
+    await env.DB.prepare(insert).bind("child", source.id, "c", "Berlin", "https://acme.example/c", "parent").run()
+    expect((await unlinkDedupBatch(env, 0, 50)).unlinked).toBe(0)
   })
 })

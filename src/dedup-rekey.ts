@@ -13,6 +13,7 @@ type OpenJob = {
 }
 
 type LinkedJob = OpenJob & {
+  parent_id: string
   parent_company: string
   parent_title: string
   parent_location: string | null
@@ -65,6 +66,11 @@ export async function rekeyDedupBatch(
  * Drops duplicate_of when the copy is no longer the same place as its parent.
  * A score that was copied from the other city is cleared, unless someone has
  * already applied, written a note, or moved the row out of the machine statuses.
+ *
+ * The freed copy is a new opening for everyone who had the parent: each of them
+ * gets an empty row for it, and its first_seen_at moves to now. The prefilter
+ * walk has already passed its rowid, and scoring only takes jobs first seen
+ * inside the score window, so without both it would never be scored or listed.
  */
 export async function unlinkDedupBatch(
   env: Bindings,
@@ -74,7 +80,7 @@ export async function unlinkDedupBatch(
   const size = Math.min(200, Math.max(1, Math.floor(limit)))
   const picked = await env.DB.prepare(
     `SELECT c.rowid AS rid, c.id, c.company, c.title, c.location, c.dedup_key,
-            p.company AS parent_company, p.title AS parent_title, p.location AS parent_location
+            p.id AS parent_id, p.company AS parent_company, p.title AS parent_title, p.location AS parent_location
      FROM jobs c
      JOIN jobs p ON p.id = c.duplicate_of
      WHERE c.closed_at IS NULL AND c.rowid > ?
@@ -94,8 +100,13 @@ export async function unlinkDedupBatch(
   await runBatch(
     env,
     moved.flatMap((row) => [
-      env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL WHERE id = ?`).bind(row.id),
+      env.DB.prepare(`UPDATE jobs SET duplicate_of = NULL, first_seen_at = datetime('now') WHERE id = ?`).bind(
+        row.id,
+      ),
       env.DB.prepare(RESET_SCORE).bind(row.id),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO user_jobs (user_id, job_id) SELECT user_id, ? FROM user_jobs WHERE job_id = ?`,
+      ).bind(row.id, row.parent_id),
     ]),
   )
   return { after: rows[rows.length - 1]!.rid, unlinked: moved.length, reset: moved.length }
