@@ -156,6 +156,9 @@ export function Guide({ onScreen }: { onScreen: (screen: Screen) => void }) {
           hidden: t("Hidden jobs"),
           restore: t("Return to the list"),
         }),
+        tx("{search} looks through the whole database by title, company and location, closed postings and the ones off your profile included.", {
+          search: go("search", t("Search")),
+        }),
       ],
       illo: <FeedIllo />,
     },

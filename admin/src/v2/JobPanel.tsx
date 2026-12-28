@@ -676,6 +676,7 @@ export function JobPanel({
                 {job.source_label} · {job.tier}
               </span>
               <span className={`chip chip-${STATUS_TONE[job.status] ?? "violet"}`}>{statusLabel(job.status)}</span>
+              {job.closed_at ? <span className="chip chip-gray">{t("Closed")}</span> : null}
             </div>
             <h2 className="panel-title">
               <a href={job.url} target="_blank" rel="noreferrer">

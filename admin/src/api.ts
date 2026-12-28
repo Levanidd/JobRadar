@@ -150,6 +150,31 @@ function jobQuery(filters: JobFilters): string {
   return query ? `?${query}` : ""
 }
 
+/** The whole catalog: open and closed, on the profile or not. Words in a field must all match. */
+export type SearchFilters = {
+  title?: string
+  company?: string
+  location?: string
+  state?: "open" | "closed"
+  added_from?: string
+  added_to?: string
+  tier?: "watchlist" | "discovery"
+  mine?: "marked" | "applied" | "untouched"
+  dir?: "asc" | "desc"
+  limit?: number
+  offset?: number
+}
+
+function searchQuery(filters: SearchFilters): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === undefined || value === "" || value === 0) continue
+    params.set(key, String(value).trim())
+  }
+  const query = params.toString()
+  return query ? `?${query}` : ""
+}
+
 /** Every job PATCH answers with the fields the list and the detail card show. */
 export type JobPatch = {
   ok: true
@@ -240,6 +265,10 @@ export const api = {
 
   jobs(filters: JobFilters): Promise<{ jobs: Job[]; has_more: boolean; next_offset: number }> {
     return request(`/jobs${jobQuery(filters)}`)
+  },
+
+  search(filters: SearchFilters): Promise<{ jobs: Job[]; has_more: boolean; next_offset: number }> {
+    return request(`/search${searchQuery(filters)}`)
   },
 
   jobCompanies(filters: JobFilters, q?: string): Promise<{ companies: CompanyFacet[] }> {

@@ -12,12 +12,13 @@ import { Jobs } from "./screens/Jobs"
 import { Lab } from "./screens/Lab"
 import { Profile } from "./screens/Profile"
 import { Resources } from "./screens/Resources"
+import { Search } from "./screens/Search"
 import { Settings } from "./screens/Settings"
 import { Stats } from "./screens/Stats"
 import { Today } from "./screens/Today"
 import { useTheme } from "./theme"
 
-const SCREENS: Screen[] = ["today", "jobs", "applied", "profile", "stats", "resources", "settings", "lab", "guide"]
+const SCREENS: Screen[] = ["today", "search", "jobs", "applied", "profile", "stats", "resources", "settings", "lab", "guide"]
 
 function screenFromHash(): Screen {
   const id = window.location.hash.slice(1).split("/")[0]
@@ -258,6 +259,7 @@ export default function App() {
               onOpenApplied={openApplied}
             />
           ) : null}
+          {screen === "search" ? <Search /> : null}
           {screen === "jobs" ? <Jobs key={jobsPresetKey(jobsPreset)} preset={jobsPreset} /> : null}
           {screen === "applied" ? <Applied key={appliedPresetKey(appliedPreset)} preset={appliedPreset} /> : null}
           {screen === "profile" ? <Profile /> : null}
