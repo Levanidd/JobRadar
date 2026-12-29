@@ -2,7 +2,7 @@ import { Hono } from "hono"
 
 import { currentUser } from "../auth"
 import { placeholders } from "../db"
-import { searchOptions } from "../search-options"
+import { searchOptions } from "../search-values"
 import type { AppEnv } from "../types"
 import { JOB_COLUMNS, markDroppedTitles } from "./job-query"
 
@@ -171,15 +171,13 @@ search.get("/api/search", async (c) => {
 const OPTIONS_LIMIT = 30
 
 /**
- * Values for a dropdown: the most frequent titles, companies or locations
- * among primaries that contain the typed text; open postings only unless
- * `closed=1` (the «Show closed» box). Counted once and cached
- * (src/search-options.ts), never per keystroke.
+ * Values for a dropdown: the most frequent titles, companies or locations of
+ * open postings that contain the typed text. They come from search_values,
+ * rebuilt in the background (src/search-values.ts), never from jobs.
  */
 search.get("/api/search/options", async (c) => {
   const field = FIELDS.find(([param]) => param === c.req.query("field"))
   if (!field) return c.json({ error: "field must be title, company or location" }, 400)
-  const scope = c.req.query("closed") === "1" ? "all" : "open"
-  const options = await searchOptions(c.env, field[0], scope, terms(c.req.query("q")), OPTIONS_LIMIT)
+  const options = await searchOptions(c.env, field[0], terms(c.req.query("q")), OPTIONS_LIMIT)
   return c.json({ options })
 })

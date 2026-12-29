@@ -6,14 +6,14 @@ import { pickSources, upsertJobs, type SourcePolicy } from "../src/ingest"
 import { dueSlot, maybeAutoRun, sanitizeTimes, saveSchedule } from "../src/schedule"
 import type { RawJob, SourceRow } from "../src/types"
 import { DEFAULT_PREFILTER, passesPrefilter } from "../src/prefilter"
-import { forgetSearchOptions } from "../src/search-options"
+import { buildSearchValues, forgetSearchValues, maybeBuildSearchValues } from "../src/search-values"
 import { TEST_USER_ID, one, testEnv, type TestEnv } from "./helpers/d1"
 
 let env: TestEnv
 
 beforeEach(() => {
   env = testEnv()
-  forgetSearchOptions()
+  forgetSearchValues()
 })
 
 async function call(
@@ -1321,6 +1321,7 @@ describe("search", () => {
 
   it("offers the most frequent values that contain the typed text", async () => {
     await seedCatalog()
+    await buildSearchValues(env)
     expect((await call("/api/search/options?field=company")).body.options).toEqual([
       { value: "Acme GmbH", jobs: 2 },
       { value: "Zeta 100% Bank", jobs: 1 },
@@ -1332,30 +1333,43 @@ describe("search", () => {
     expect((await call("/api/search/options?field=notes")).status).toBe(400)
   })
 
-  it("leaves closed postings out of the search and the dropdowns unless asked", async () => {
+  it("leaves closed postings out of the search and the dropdowns", async () => {
     const id = await seedCatalog()
     await env.DB.prepare(`UPDATE jobs SET closed_at = datetime('now') WHERE id = ?`).bind(id["3"]).run()
+    await buildSearchValues(env)
     expect(ids((await call("/api/search?state=open")).body)).toEqual([id["1"], id["2"]].sort())
     expect((await call("/api/search/options?field=company")).body.options).toEqual([{ value: "Acme GmbH", jobs: 2 }])
-    expect((await call("/api/search/options?field=company&closed=1")).body.options).toEqual([
-      { value: "Acme GmbH", jobs: 2 },
-      { value: "Zeta 100% Bank", jobs: 1 },
-    ])
   })
 
-  it("counts dropdown values once and serves later typing from the cache", async () => {
+  it("never counts over jobs while the person types", async () => {
     await seedCatalog()
+    // Before the first build the list is empty rather than a scan of jobs.
+    expect((await call("/api/search/options?field=company")).body.options).toEqual([])
+    await maybeBuildSearchValues(env)
+    forgetSearchValues()
     const prepare = vi.spyOn(env.DB, "prepare")
-    await call("/api/search/options?field=company")
-    await call("/api/search/options?field=company&q=acme")
-    await call("/api/search/options?field=company&q=ZETA")
-    const scans = prepare.mock.calls.filter(([sql]) => String(sql).includes("GROUP BY"))
-    expect(scans).toHaveLength(1)
+    for (const q of ["", "a", "ac", "acme", "ZETA"]) await call(`/api/search/options?field=company&q=${q}`)
+    const sql = prepare.mock.calls.map(([text]) => String(text))
+    expect(sql.filter((text) => /\bjobs\b/.test(text) && !text.includes("search_values"))).toEqual([])
+    expect(sql.filter((text) => text.includes("FROM search_values"))).toHaveLength(1)
     expect((await call("/api/search/options?field=company&q=ZETA")).body.options).toEqual([{ value: "Zeta 100% Bank", jobs: 1 }])
-    // Another isolate finds the counts in KV and does not scan either.
-    forgetSearchOptions()
-    await call("/api/search/options?field=company&q=acme")
-    expect(prepare.mock.calls.filter(([sql]) => String(sql).includes("GROUP BY"))).toHaveLength(1)
+  })
+
+  it("rebuilds the dropdown values only when they are stale and no run is walking", async () => {
+    await seedCatalog()
+    await maybeBuildSearchValues(env)
+    const first = await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'search_values'`)
+    await maybeBuildSearchValues(env)
+    expect(await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'search_values'`)).toEqual(first)
+    // Six hours later, but a run is walking the sources: wait for it.
+    const later = Date.now() + 7 * 60 * 60 * 1000
+    await env.DB.prepare(`UPDATE cycles SET status = 'running' WHERE id = 1`).run()
+    await maybeBuildSearchValues(env, later)
+    expect(await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'search_values'`)).toEqual(first)
+    await env.DB.prepare(`UPDATE cycles SET status = 'done' WHERE id = 1`).run()
+    await maybeBuildSearchValues(env, later)
+    expect(JSON.parse((await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'search_values'`))!.value).gen).toBe(2)
+    expect((await one<{ n: number }>(env, `SELECT COUNT(DISTINCT gen) AS n FROM search_values`))!.n).toBe(1)
   })
 
   it("pages through results", async () => {

@@ -16,20 +16,18 @@ export function pickedCount(picked: Picked): number {
 const TYPING_PAUSE_MS = 300
 
 /**
- * A dropdown with a filter box and checkboxes. The list comes from the whole
- * database, most frequent first, and narrows as the person types. A typed text
- * can be ticked itself, to match every value that contains it.
+ * A dropdown with a filter box and checkboxes. The list comes from open
+ * postings across the whole database, most frequent first, and narrows as the
+ * person types. A typed text can be ticked itself, to match every value that
+ * contains it.
  */
 export function MultiPick({
   field,
   label,
   picked,
   onChange,
-  withClosed = false,
 }: {
   field: SearchField
-  /** List values of closed postings too («Show closed» is ticked). */
-  withClosed?: boolean
   label: string
   picked: Picked
   onChange: (next: Picked) => void
@@ -48,7 +46,7 @@ export function MultiPick({
     setFailed(false)
     const id = window.setTimeout(() => {
       api
-        .searchOptions(field, query, withClosed)
+        .searchOptions(field, query)
         .then((result) => {
           if (live) setOptions(result.options)
         })
@@ -60,7 +58,7 @@ export function MultiPick({
       live = false
       window.clearTimeout(id)
     }
-  }, [open, query, field, withClosed])
+  }, [open, query, field])
 
   useEffect(() => {
     if (!open) return
