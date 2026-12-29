@@ -2,7 +2,7 @@ import { getAdapter } from "../adapters"
 import { boardRank } from "../boards"
 import { placeCount } from "../places"
 import { placeholders, runBatch, selectIn } from "../db"
-import { deleteJobTexts, JOB_DESCRIPTION, JOB_TEXT_JOIN } from "../job-text"
+import { deleteJobTexts } from "../job-text"
 import type { Bindings, SourceRow } from "../types"
 import { inheritFirstSeen, inheritUserJobs } from "./upsert"
 
@@ -153,8 +153,8 @@ export async function markMissingClosed(env: Bindings, source: SourceRow, runSta
 }
 
 /** D1 binds at most 100 values, and a hop has to finish inside the worker budget. */
-const STALE_ARCHIVE_CHUNK = 80
-const STALE_ARCHIVE_PASSES = 40
+const STALE_DELETE_CHUNK = 80
+const STALE_DELETE_PASSES = 40
 
 /**
  * A primary that is about to leave must hand its closed copies to one heir.
@@ -189,22 +189,23 @@ async function retargetClosedCopies(env: Bindings, parentIds: string[]): Promise
   return writes
 }
 
-/** Anything a person attached, or an application, keeps the posting in the live list. */
+/** Anything a person attached, saved, put off, or applied to keeps the posting. */
 const WORTH_KEEPING = `uj.applied_at IS NOT NULL OR uj.interviewed_at IS NOT NULL
-  OR uj.status IN ('applied', 'interview')
+  OR uj.later_at IS NOT NULL
+  OR uj.status IN ('applied', 'interview', 'saved')
   OR TRIM(COALESCE(uj.notes, '')) != ''
   OR TRIM(COALESCE(uj.claude_comment, '')) != ''
   OR TRIM(COALESCE(uj.cv_url, '')) != ''`
 
 /**
  * A search-board posting that fell out of the window, has been closed for a
- * month, and nobody applied to, annotated, or attached a CV to, moves into
- * the archive tables. Company boards stay in the live table.
+ * month, and nobody applied to, saved, put off, annotated, or attached a CV
+ * to, is deleted with its text and user rows. Company boards stay.
  */
-export async function archiveStaleSearchBoardJobs(env: Bindings, source: SourceRow): Promise<number> {
+export async function deleteStaleSearchBoardJobs(env: Bindings, source: SourceRow): Promise<number> {
   if (!boardKeepsYoungMisses(source.provider)) return 0
-  let moved = 0
-  for (let pass = 0; pass < STALE_ARCHIVE_PASSES; pass += 1) {
+  let deleted = 0
+  for (let pass = 0; pass < STALE_DELETE_PASSES; pass += 1) {
     const picked = await env.DB.prepare(
       `SELECT j.id FROM jobs j INDEXED BY idx_jobs_source_closed
        WHERE j.source_id = ? AND j.closed_at IS NOT NULL AND j.closed_at < datetime('now', ?)
@@ -217,56 +218,21 @@ export async function archiveStaleSearchBoardJobs(env: Bindings, source: SourceR
          )
        LIMIT ?`,
     )
-      .bind(source.id, MONTH, STALE_ARCHIVE_CHUNK)
+      .bind(source.id, MONTH, STALE_DELETE_CHUNK)
       .all<{ id: string }>()
     const ids = picked.results.map((row) => row.id)
     if (ids.length === 0) break
     const marks = placeholders(ids.length)
     const heirs = await retargetClosedCopies(env, ids)
     await runBatch(env, [
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO archive_jobs (
-           id, source_id, source_provider, source_label, source_kind,
-           external_id, company, company_key, title, location, url, description,
-           posted_at, first_seen_at, last_seen_at, closed_at, changed_at,
-           dedup_key, duplicate_of, status, score, score_reason, flags, notified_at,
-           notes, applied_at, viewed_at, later_at, salary_min, salary_max, salary_currency,
-           archived_at
-         )
-         SELECT j.id, j.source_id, s.provider, s.label, s.kind,
-           j.external_id, j.company, j.company_key, j.title, j.location, j.url, ${JOB_DESCRIPTION},
-           j.posted_at, j.first_seen_at, j.last_seen_at, j.closed_at, j.changed_at,
-           j.dedup_key, j.duplicate_of, j.status, j.score, j.score_reason, j.flags, j.notified_at,
-           j.notes, j.applied_at, j.viewed_at, j.later_at, j.salary_min, j.salary_max, j.salary_currency,
-           datetime('now')
-         FROM jobs j JOIN sources s ON s.id = j.source_id
-         ${JOB_TEXT_JOIN}
-         WHERE j.id IN (${marks})`,
-      ).bind(...ids),
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO archive_user_jobs (
-           user_id, job_id, status, score, score_reason, flags, notes,
-           applied_at, viewed_at, later_at, notified_at, interviewed_at, cv_url, claude_comment,
-           archived_at
-         )
-         SELECT user_id, job_id, status, score, score_reason, flags, notes,
-           applied_at, viewed_at, later_at, notified_at, interviewed_at, cv_url, claude_comment,
-           datetime('now')
-         FROM user_jobs WHERE job_id IN (${marks})`,
-      ).bind(...ids),
-      env.DB.prepare(
-        `INSERT OR REPLACE INTO archive_interview_stages (
-           id, user_id, job_id, title, happened_on, created_at, archived_at
-         )
-         SELECT id, user_id, job_id, title, happened_on, created_at, datetime('now')
-         FROM interview_stages WHERE job_id IN (${marks})`,
-      ).bind(...ids),
       ...heirs,
       deleteJobTexts(env, ids),
+      env.DB.prepare(`DELETE FROM interview_stages WHERE job_id IN (${marks})`).bind(...ids),
+      env.DB.prepare(`DELETE FROM user_jobs WHERE job_id IN (${marks})`).bind(...ids),
       env.DB.prepare(`DELETE FROM jobs WHERE id IN (${marks})`).bind(...ids),
     ])
-    moved += ids.length
-    if (ids.length < STALE_ARCHIVE_CHUNK) break
+    deleted += ids.length
+    if (ids.length < STALE_DELETE_CHUNK) break
   }
-  return moved
+  return deleted
 }
