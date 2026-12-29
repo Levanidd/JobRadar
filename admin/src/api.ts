@@ -312,6 +312,13 @@ export const api = {
     return patchJob(id, { notes })
   },
 
+  saveJobDescription(id: string, description: string): Promise<{ description: string; description_editable: boolean }> {
+    return request(`/jobs/${encodeURIComponent(id)}/description`, {
+      method: "PUT",
+      body: JSON.stringify({ description }),
+    })
+  },
+
   job(id: string): Promise<{ job: Job }> {
     return request(`/jobs/${encodeURIComponent(id)}`)
   },

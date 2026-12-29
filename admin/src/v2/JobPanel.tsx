@@ -330,12 +330,82 @@ export function describe(text: string): Block[] {
   return out
 }
 
-function Description({ job }: { job: Job }) {
+function DescriptionEditor({
+  job,
+  onSaved,
+  onCancel,
+}: {
+  job: Job
+  onSaved: (description: string, editable: boolean) => void
+  onCancel: () => void
+}) {
+  const t = useT()
+  const run = useAction()
+  const [text, setText] = useState(job.description ?? "")
+  const [busy, setBusy] = useState(false)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (!text.trim()) return
+    setBusy(true)
+    const result = await run(() => api.saveJobDescription(job.id, text))
+    setBusy(false)
+    if (result) onSaved(result.description, result.description_editable)
+  }
+
+  return (
+    <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(event) => void save(event)}>
+      <textarea
+        className="notes"
+        rows={12}
+        autoFocus
+        aria-label={t("Description")}
+        placeholder={t("Paste the posting text: responsibilities, requirements, conditions…")}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !text.trim()}>
+          {busy ? t("Saving…") : t("Save description")}
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+          {t("Cancel")}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function Description({ job, onPatch }: { job: Job; onPatch: (next: Partial<Job>) => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
-  useEffect(() => setOpen(false), [job.id])
+  const [editing, setEditing] = useState(false)
+  const [justSaved, setJustSaved] = useState(false)
+  useEffect(() => {
+    setOpen(false)
+    setEditing(false)
+    setJustSaved(false)
+  }, [job.id])
 
   if (job.description === undefined) return null
+
+  function saved(description: string, editable: boolean) {
+    onPatch({ description, description_editable: editable })
+    setEditing(false)
+    setJustSaved(true)
+  }
+
+  if (editing) {
+    return (
+      <section className="section section-ruled">
+        <div className="section-head">
+          <h3 className="section-title">{t("Description")}</h3>
+        </div>
+        <DescriptionEditor job={job} onSaved={saved} onCancel={() => setEditing(false)} />
+      </section>
+    )
+  }
+
   if (!job.description) {
     return (
       <section className="section section-ruled">
@@ -343,6 +413,10 @@ function Description({ job }: { job: Job }) {
         <p className="muted prose">
           {t("The description wasn't saved — it wasn't in the source, or it was cut before scoring.")}
         </p>
+        <button type="button" className="btn" style={{ alignSelf: "flex-start" }} onClick={() => setEditing(true)}>
+          <Icon name="plus" size={15} />
+          {t("Add description")}
+        </button>
       </section>
     )
   }
@@ -352,10 +426,20 @@ function Description({ job }: { job: Job }) {
     <section className="section section-ruled">
       <div className="section-head">
         <h3 className="section-title">{t("Description")}</h3>
-        <span className="faint" style={{ fontSize: 12 }}>
+        <span className="faint" style={{ fontSize: 12, marginLeft: "auto" }}>
           {job.source_label}
         </span>
+        {job.description_editable ? (
+          <button type="button" className="btn-link" style={{ fontSize: 12 }} onClick={() => setEditing(true)}>
+            {t("Edit")}
+          </button>
+        ) : null}
       </div>
+      {justSaved ? (
+        <p className="faint" style={{ margin: 0, fontSize: 12 }} aria-live="polite">
+          {t("Saved. Press Rescore so the score takes the new text into account.")}
+        </p>
+      ) : null}
       <div className={`description${long && !open ? " clamped" : ""}`}>
         {blocks.map((block, index) =>
           block.kind === "h" ? (
@@ -766,7 +850,7 @@ export function JobPanel({
 
           {interview || job.interviewed_at ? <Stages job={job} onPatch={handlers.onPatch} /> : null}
           <Notes job={job} onSaved={(notes) => handlers.onPatch({ notes })} />
-          <Description job={job} />
+          <Description job={job} onPatch={handlers.onPatch} />
           <Duplicates job={job} onJob={handlers.onJob} />
         </div>
 

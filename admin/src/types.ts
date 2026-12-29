@@ -48,6 +48,8 @@ export type Job = {
   cv_url?: string | null
   claude_comment?: string | null
   description?: string | null
+  /** False when the body came from the board and only the master may rewrite it. */
+  description_editable?: boolean
   tier: Tier
   source_label: string
   duplicate_of?: string | null
