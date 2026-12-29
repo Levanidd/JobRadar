@@ -5,7 +5,7 @@ import { message } from "../errors"
 import { placeholders } from "../db"
 import { rekeyDedupBatch, unlinkDedupBatch } from "../dedup-rekey"
 import { createManualJob, prefilterAndScore, scoreJobsByIds, scoreOneJob, setPrimaryListing } from "../ingest"
-import { backfillJobTexts, backfillTextHashes, JOB_DESCRIPTION, JOB_TEXT_JOIN } from "../job-text"
+import { backfillJobTexts, backfillTextHashes, JOB_DESCRIPTION, JOB_TEXT_JOIN, saveJobText } from "../job-text"
 import { passesPrefilter } from "../prefilter"
 import { QuotaError } from "../quota"
 import { resolveUserPrefilter } from "../settings"
@@ -345,9 +345,46 @@ jobs.post("/api/jobs/score", async (c) => {
 })
 
 jobs.get("/api/jobs/:id", async (c) => {
-  const job = await loadJobDetail(c.env, currentUser(c).id, c.req.param("id"))
+  const user = currentUser(c)
+  const job = await loadJobDetail(c.env, user.id, c.req.param("id"))
   if (!job) return c.json({ error: "not found" }, 404)
-  return c.json({ job })
+  return c.json({ job: { ...job, description_editable: canEditDescription(user.role, (job as { description?: unknown }).description) } })
+})
+
+const MANUAL_DESCRIPTION_MAX = 100_000
+
+/**
+ * The body is shared by everyone who sees the posting. Anyone may fill one
+ * that is missing; only the master may rewrite one that is already there.
+ */
+function canEditDescription(role: string, current: unknown): boolean {
+  return role === "master" || typeof current !== "string" || !current.trim()
+}
+
+/**
+ * Saves a body typed in by hand. jobs.text_hash keeps the digest of what the
+ * board sent, so the next ingest leaves this text alone unless the board's own
+ * text changes.
+ */
+jobs.put("/api/jobs/:id/description", async (c) => {
+  const id = c.req.param("id")
+  const user = currentUser(c)
+  const body = await c.req.json<{ description?: unknown }>().catch(() => ({}) as { description?: unknown })
+  if (typeof body.description !== "string") return c.json({ error: "description must be text" }, 400)
+  const text = body.description.replace(/\r\n/g, "\n").trim()
+  if (!text) return c.json({ error: "description is empty" }, 400)
+  if (text.length > MANUAL_DESCRIPTION_MAX) return c.json({ error: "description is too long" }, 400)
+
+  const row = await c.env.DB.prepare(
+    `SELECT j.id, ${JOB_DESCRIPTION} AS description FROM jobs j ${JOB_TEXT_JOIN} WHERE j.id = ?`,
+  )
+    .bind(id)
+    .first<{ id: string; description: string | null }>()
+  if (!row) return c.json({ error: "not found" }, 404)
+  if (!canEditDescription(user.role, row.description)) return c.json({ error: "forbidden" }, 403)
+
+  await saveJobText(c.env, id, text).run()
+  return c.json({ ok: true, description: text, description_editable: canEditDescription(user.role, text) })
 })
 
 jobs.patch("/api/jobs/:id", async (c) => {

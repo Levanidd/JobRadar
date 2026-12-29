@@ -1035,6 +1035,73 @@ describe("discovery", () => {
   })
 })
 
+describe("manual description", () => {
+  it("lets anyone fill a missing description and only the master rewrite one", async () => {
+    const id = await seedJob()
+    const empty = await call(`/api/jobs/${id}`)
+    expect(empty.body.job.description).toBeNull()
+    expect(empty.body.job.description_editable).toBe(true)
+
+    const created = await call("/api/users", { method: "POST", body: JSON.stringify({ name: "Лена" }) })
+    const token = created.body.user.token as string
+    expect((await call(`/api/jobs/${id}`, { token })).body.job.description_editable).toBe(true)
+
+    const bad = await call(`/api/jobs/${id}/description`, { token, method: "PUT", body: JSON.stringify({ description: "  " }) })
+    expect(bad.status).toBe(400)
+
+    const added = await call(`/api/jobs/${id}/description`, {
+      token,
+      method: "PUT",
+      body: JSON.stringify({ description: "  Own the payments roadmap.\r\nWork with risk.  " }),
+    })
+    expect(added.status).toBe(200)
+    expect(added.body).toMatchObject({ description: "Own the payments roadmap.\nWork with risk.", description_editable: false })
+
+    // The text is shared: the master sees it too.
+    const master = await call(`/api/jobs/${id}`)
+    expect(master.body.job.description).toBe("Own the payments roadmap.\nWork with risk.")
+    expect(master.body.job.description_editable).toBe(true)
+
+    // A second user cannot rewrite it, the master can.
+    const refused = await call(`/api/jobs/${id}/description`, {
+      token,
+      method: "PUT",
+      body: JSON.stringify({ description: "Something else" }),
+    })
+    expect(refused.status).toBe(403)
+    const edited = await call(`/api/jobs/${id}/description`, {
+      method: "PUT",
+      body: JSON.stringify({ description: "Own the payments roadmap in Berlin." }),
+    })
+    expect(edited.status).toBe(200)
+    expect((await call(`/api/jobs/${id}`, { token })).body.job.description).toBe("Own the payments roadmap in Berlin.")
+
+    expect((await call(`/api/jobs/nope/description`, { method: "PUT", body: JSON.stringify({ description: "x" }) })).status).toBe(404)
+  })
+
+  it("keeps a hand-edited description when the board sends the same text again", async () => {
+    const id = await seedJob({ description: "Board text about the role." })
+    await call(`/api/jobs/${id}/description`, { method: "PUT", body: JSON.stringify({ description: "Fixed by hand." }) })
+    const source = await one<SourceRow>(env, `SELECT * FROM sources LIMIT 1`)
+    await upsertJobs(
+      env,
+      source!,
+      [
+        {
+          externalId: "1",
+          title: "Senior Product Manager",
+          company: "Acme GmbH",
+          url: "https://acme.example/jobs/1",
+          location: "Berlin",
+          description: "Board text about the role.",
+        },
+      ],
+      new Set(),
+    )
+    expect((await call(`/api/jobs/${id}`)).body.job.description).toBe("Fixed by hand.")
+  })
+})
+
 describe("users", () => {
   it("returns the current account", async () => {
     expect(await call("/api/me")).toMatchObject({

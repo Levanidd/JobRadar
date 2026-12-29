@@ -100,6 +100,12 @@ export const ru: Record<string, string> = {
   Currency: "Валюта",
   Status: "Статус",
   Description: "Описание",
+  "Add description": "Добавить описание",
+  "Save description": "Сохранить описание",
+  "Paste the posting text: responsibilities, requirements, conditions…":
+    "Вставьте текст вакансии: задачи, требования, условия…",
+  "Saved. Press Rescore so the score takes the new text into account.":
+    "Сохранено. Нажмите «Пересчитать score», чтобы оценка учла новый текст.",
   "What the role needs, the stack, the terms…": "Что требует роль, стек, условия…",
   Add: "Добавить",
   "Had an interview": "Был собес",
