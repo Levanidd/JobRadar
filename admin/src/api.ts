@@ -280,10 +280,9 @@ export const api = {
     return request(`/search${searchQuery(filters)}`)
   },
 
-  searchOptions(field: SearchField, q: string, withClosed = false): Promise<{ options: Array<{ value: string; jobs: number }> }> {
+  searchOptions(field: SearchField, q: string): Promise<{ options: Array<{ value: string; jobs: number }> }> {
     const params = new URLSearchParams({ field })
     if (q.trim()) params.set("q", q.trim())
-    if (withClosed) params.set("closed", "1")
     return request(`/search/options?${params.toString()}`)
   },
 

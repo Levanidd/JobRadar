@@ -40,6 +40,8 @@ async function read(env: Bindings, key: string): Promise<string | null> {
   return row?.value ?? null
 }
 
+export const readSetting = read
+
 export async function writeSetting(env: Bindings, key: string, value: string): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))

@@ -5,6 +5,7 @@ import { resumeStuckCycle } from "./cycle"
 import { d1LimitMessage, isD1LimitError, message } from "./errors"
 import { resumeStuckLab } from "./lab"
 import { maybeAutoRun } from "./schedule"
+import { maybeBuildSearchValues } from "./search-values"
 import { discovery } from "./routes/discovery"
 import { jobs } from "./routes/jobs"
 import { lab } from "./routes/lab"
@@ -84,5 +85,6 @@ export default {
   async scheduled(_event: ScheduledEvent, env: AppEnv["Bindings"], ctx: ExecutionContext) {
     ctx.waitUntil(resumeStuckCycle(env).then(() => maybeAutoRun(env)))
     ctx.waitUntil(resumeStuckLab(env))
+    ctx.waitUntil(maybeBuildSearchValues(env).catch((error: unknown) => console.error("search values build failed", error)))
   },
 }
