@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { archiveStaleSearchBoardJobs, markMissingClosed, prefilterAndScore, reapplyPrefilter, upsertJobs } from "../src/ingest"
+import { deleteStaleSearchBoardJobs, markMissingClosed, prefilterAndScore, reapplyPrefilter, upsertJobs } from "../src/ingest"
 import { inheritUserJobs } from "../src/ingest/upsert"
 import { backfillJobTexts } from "../src/job-text"
 import type { RawJob, SourceRow } from "../src/types"
@@ -1338,7 +1338,7 @@ describe("markMissingClosed", () => {
   })
 })
 
-describe("archiveStaleSearchBoardJobs", () => {
+describe("deleteStaleSearchBoardJobs", () => {
   async function closeAt(url: string, closedAt: string): Promise<string> {
     await env.DB.prepare(`UPDATE jobs SET closed_at = datetime('now', ?) WHERE url = ?`).bind(closedAt, url).run()
     const row = await one<{ id: string }>(env, `SELECT id FROM jobs WHERE url = ?`, url)
@@ -1346,7 +1346,7 @@ describe("archiveStaleSearchBoardJobs", () => {
     return row.id
   }
 
-  it("archives a search-board job closed over a month ago when nobody applied", async () => {
+  it("deletes a search-board job closed over a month ago when nobody applied", async () => {
     const board = await addSource({ kind: "query", provider: "arbeitnow", token: "product" })
     await upsertJobs(
       env,
@@ -1372,7 +1372,7 @@ describe("archiveStaleSearchBoardJobs", () => {
       .bind(TEST_USER_ID, appliedId)
       .run()
 
-    expect(await archiveStaleSearchBoardJobs(env, board)).toBe(1)
+    expect(await deleteStaleSearchBoardJobs(env, board)).toBe(1)
 
     const left = await rows<{ url: string }>(env, `SELECT url FROM jobs ORDER BY url`)
     expect(left.map((row) => row.url)).toEqual([
@@ -1380,17 +1380,9 @@ describe("archiveStaleSearchBoardJobs", () => {
       "https://board.example/fresh",
     ])
     expect(await rows(env, `SELECT job_id FROM user_jobs WHERE job_id = ?`, oldId)).toEqual([])
-    expect(await one(env, `SELECT url, source_provider, description FROM archive_jobs`)).toMatchObject({
-      url: "https://board.example/old",
-      source_provider: "arbeitnow",
-      description: "Build payments products.",
-    })
     expect(await rows(env, `SELECT job_id FROM job_texts WHERE job_id = ?`, oldId)).toEqual([])
-    expect(await one(env, `SELECT job_id, status, score FROM archive_user_jobs`)).toMatchObject({
-      job_id: oldId,
-      status: "off_profile",
-      score: 0,
-    })
+    expect(await rows(env, `SELECT id FROM archive_jobs`)).toEqual([])
+    expect(await rows(env, `SELECT job_id FROM archive_user_jobs`)).toEqual([])
   })
 
   it("keeps a note, a Claude comment, or a CV link in the live table", async () => {
@@ -1422,12 +1414,37 @@ describe("archiveStaleSearchBoardJobs", () => {
       .bind(TEST_USER_ID, cv)
       .run()
 
-    expect(await archiveStaleSearchBoardJobs(env, board)).toBe(0)
+    expect(await deleteStaleSearchBoardJobs(env, board)).toBe(0)
     expect(await rows(env, `SELECT id FROM jobs`)).toHaveLength(3)
-    expect(await rows(env, `SELECT id FROM archive_jobs`)).toEqual([])
   })
 
-  it("leaves a company board untouched and unlinks copies that pointed at an archived row", async () => {
+  it("keeps a saved or put-off job", async () => {
+    const board = await addSource({ kind: "query", provider: "remotive", token: "product" })
+    await upsertJobs(
+      env,
+      board,
+      [
+        job({ externalId: "saved", url: "https://board.example/saved" }),
+        job({ externalId: "later", url: "https://board.example/later", title: "Product Manager" }),
+      ],
+      new Set(),
+    )
+    const saved = await closeAt("https://board.example/saved", "-40 days")
+    const later = await closeAt("https://board.example/later", "-40 days")
+    await env.DB.prepare(`INSERT INTO user_jobs (user_id, job_id, status) VALUES (?, ?, 'saved')`)
+      .bind(TEST_USER_ID, saved)
+      .run()
+    await env.DB.prepare(
+      `INSERT INTO user_jobs (user_id, job_id, status, later_at) VALUES (?, ?, 'new', datetime('now', '+3 days'))`,
+    )
+      .bind(TEST_USER_ID, later)
+      .run()
+
+    expect(await deleteStaleSearchBoardJobs(env, board)).toBe(0)
+    expect(await rows(env, `SELECT id FROM jobs`)).toHaveLength(2)
+  })
+
+  it("leaves a company board untouched and unlinks copies that pointed at a deleted row", async () => {
     const company = await addSource()
     await upsertJobs(env, company, [job({ url: "https://acme.example/jobs/keep" })], new Set())
     const kept = await closeAt("https://acme.example/jobs/keep", "-40 days")
@@ -1442,15 +1459,13 @@ describe("archiveStaleSearchBoardJobs", () => {
     const gone = await closeAt("https://himalayas.app/jobs/gone", "-40 days")
     await env.DB.prepare(`UPDATE jobs SET duplicate_of = ? WHERE id = ?`).bind(gone, kept).run()
 
-    expect(await archiveStaleSearchBoardJobs(env, company)).toBe(0)
-    expect(await archiveStaleSearchBoardJobs(env, board)).toBe(1)
+    expect(await deleteStaleSearchBoardJobs(env, company)).toBe(0)
+    expect(await deleteStaleSearchBoardJobs(env, board)).toBe(1)
     expect(await one(env, `SELECT url, duplicate_of FROM jobs`)).toMatchObject({
       url: "https://acme.example/jobs/keep",
       duplicate_of: null,
     })
-    expect(await one(env, `SELECT url FROM archive_jobs`)).toMatchObject({
-      url: "https://himalayas.app/jobs/gone",
-    })
+    expect(await rows(env, `SELECT id FROM jobs WHERE id = ?`, gone)).toEqual([])
   })
 })
 

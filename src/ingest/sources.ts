@@ -3,7 +3,7 @@ import { companyKey } from "../company-key"
 import { message } from "../errors"
 import { trackCompany, type TrackResult } from "../sources"
 import type { Bindings, RawJob, SourceRow } from "../types"
-import { archiveStaleSearchBoardJobs, markMissingClosed } from "./closing"
+import { deleteStaleSearchBoardJobs, markMissingClosed } from "./closing"
 import { upsertJobs } from "./upsert"
 
 type RunResult = {
@@ -135,7 +135,7 @@ export async function runSourceStep(
 
     if (!more) {
       if (!suspicious) await markMissingClosed(env, source, runStart)
-      await archiveStaleSearchBoardJobs(env, source)
+      await deleteStaleSearchBoardJobs(env, source)
       await env.DB.prepare(
         `UPDATE sources SET last_count = ?, last_run_at = datetime('now') WHERE id = ?`,
       )
