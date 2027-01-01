@@ -64,6 +64,7 @@ type Candidate = {
   no_text: number
   dedup_key: string | null
   flags: string | null
+  attempts: number
 }
 
 /** A row that carries nothing a person did, so dropping it loses nothing. */
@@ -198,6 +199,9 @@ async function profileContent(env: Bindings, userId: number): Promise<string> {
   return row?.content ?? ""
 }
 
+/** Passes a job waits for its late body before it is scored from the title alone. */
+const LATE_BODY_TRIES = 3
+
 /** How many detail pages to open at once. Workday rate-limits bursts. */
 const DETAIL_CONCURRENCY = 6
 
@@ -254,7 +258,7 @@ export async function prefilterAndScore(
 
   const open = await env.DB.prepare(
     `SELECT j.id, j.company, j.company_key, j.title, j.location, j.url, j.dedup_key, uj.flags,
-            ${NO_TEXT} AS no_text
+            ${NO_TEXT} AS no_text, COALESCE(uj.scoring_attempts, 0) AS attempts
      FROM jobs j INDEXED BY ${options.sourceId !== undefined ? "idx_jobs_open_source" : "idx_jobs_live"}
      ${JOB_TEXT_JOIN}
      LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
@@ -313,7 +317,14 @@ export async function prefilterAndScore(
   const keys = [...new Set(candidates.map((job) => job.dedup_key).filter((key): key is string => Boolean(key)))]
   const verdicts = await inheritVerdicts(env, userId, keys)
 
-  const toScore: Array<{ id: string; company_key: string; dedup_key: string | null; input: ScoreInput }> = []
+  const toScore: Array<{
+    id: string
+    url: string
+    attempts: number
+    company_key: string
+    dedup_key: string | null
+    input: ScoreInput
+  }> = []
   /** Twins of a job that is being scored right now, waiting for its verdict. */
   const awaiting = new Map<string, string[]>()
   const inherited: D1PreparedStatement[] = []
@@ -339,6 +350,8 @@ export async function prefilterAndScore(
 
     toScore.push({
       id: job.id,
+      url: job.url,
+      attempts: Number(job.attempts) || 0,
       company_key: job.company_key,
       dedup_key: job.dedup_key,
       input: {
@@ -397,6 +410,20 @@ export async function prefilterAndScore(
     for (const [id, text] of filled) byId.set(id, text)
     for (const item of batch) {
       item.input.description = byId.get(item.id) ?? ""
+    }
+    // A board whose body comes from a detail page can refuse a burst of them.
+    // Scoring from the title alone would stick, so such a job waits for a
+    // later pass, and only its last attempt is scored without the text.
+    const deferred = batch.filter(
+      (item) => !item.input.description && item.attempts < LATE_BODY_TRIES - 1 && bodyComesLater(item.url),
+    )
+    if (deferred.length > 0) {
+      await releaseClaim(
+        deferred.map((item) => item.id),
+        true,
+      )
+      const waiting = new Set(deferred.map((item) => item.id))
+      batch = batch.filter((item) => !waiting.has(item.id))
     }
   }
 

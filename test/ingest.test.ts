@@ -660,6 +660,27 @@ describe("inheritUserJobs", () => {
 })
 
 describe("prefilterAndScore", () => {
+  it("waits for a late posting body before it scores from the title alone", async () => {
+    const source = await addSource()
+    const url = "https://jobs.sap.com/en/jobs/744000169545957/senior-product-manager/"
+    await upsertJobs(env, source, [job({ url, description: undefined })], new Set())
+    const fetchMock = vi.fn(async (_target: RequestInfo | URL) => new Response("busy", { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      expect(await prefilterAndScore(env, TEST_USER_ID)).toMatchObject({ scored: 0 })
+      expect(await one(env, `SELECT score, scoring_attempts FROM user_jobs`)).toMatchObject({
+        score: null,
+        scoring_attempts: 1,
+      })
+      expect(await prefilterAndScore(env, TEST_USER_ID)).toMatchObject({ scored: 0 })
+      // The last try scores without the text rather than leave the job unscored.
+      expect(await prefilterAndScore(env, TEST_USER_ID)).toMatchObject({ scored: 1 })
+      expect(fetchMock.mock.calls.every(([target]) => String(target).startsWith("https://jobs.sap.com/"))).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }, 20_000)
+
   it("stores no row for a title the prefilter rejects and keeps its description", async () => {
     const source = await addSource()
     await upsertJobs(env, source, [job({ title: "Backend Engineer" })], new Set())
