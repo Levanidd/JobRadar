@@ -28,7 +28,7 @@ export function readFlight(html: string): string {
 }
 
 /** Parses the JSON object or array that opens at `start`; braces inside strings don't count. */
-function jsonAt(text: string, start: number): unknown {
+export function jsonAt(text: string, start: number): unknown {
   let depth = 0
   let inString = false
   let escaped = false
@@ -60,7 +60,7 @@ function jsonAt(text: string, start: number): unknown {
  * Long strings are not inlined: the field holds `$31`, and the text is a
  * separate row `31:T<byte length in hex>,<text>`.
  */
-function flightText(flight: string, value: string): string | undefined {
+export function flightText(flight: string, value: string): string | undefined {
   if (!value.startsWith("$")) return value
   const ref = value.slice(1)
   const header = new RegExp(`(?<![0-9a-f])${ref}:T([0-9a-f]+),`).exec(flight)

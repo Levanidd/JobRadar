@@ -1,4 +1,5 @@
 import { fetchDeelDescription, deelDetailUrl } from "./deel"
+import { fetchSapDescription, sapDetailUrl } from "./sap"
 import { fetchRemoteDescription, remoteDetailUrl } from "./remote"
 import { fetchWorkdayDescription, workdayDetailUrl } from "./workday"
 import { fetchZalandoDescription, zalandoDetailUrl } from "./zalando"
@@ -12,6 +13,7 @@ const LATE_BODY = [
   { matches: zalandoDetailUrl, fetch: fetchZalandoDescription },
   { matches: remoteDetailUrl, fetch: fetchRemoteDescription },
   { matches: deelDetailUrl, fetch: fetchDeelDescription },
+  { matches: sapDetailUrl, fetch: fetchSapDescription },
 ]
 
 export function bodyComesLater(jobUrl: string): boolean {

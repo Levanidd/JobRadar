@@ -30,6 +30,7 @@ const ATS_PROVIDERS = new Set([
   "ibm",
   "dassault",
   "deel",
+  "sap",
 ])
 
 /**
