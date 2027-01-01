@@ -71,6 +71,7 @@ import { workday } from "./workday"
 import { workingnomads } from "./workingnomads"
 import { wttj } from "./wttj"
 import { zalando } from "./zalando"
+import { sap } from "./sap"
 
 export const adapters: Adapter[] = [
   greenhouse,
@@ -111,6 +112,7 @@ export const adapters: Adapter[] = [
   dassault,
   deel,
   zalando,
+  sap,
   remote,
   arbeitsagentur,
   amazon,
