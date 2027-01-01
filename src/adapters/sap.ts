@@ -55,6 +55,8 @@ function htmlToText(html: string): string {
     .replace(/<(?:br|\/p|\/li|\/h\d|\/div)\s*\/?>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -90,11 +92,16 @@ export function readSapDescription(body: string): string | undefined {
 export async function fetchSapDescription(jobUrl: string): Promise<string | null> {
   const detail = sapDetailUrl(jobUrl)
   if (!detail) return null
-  try {
-    return readSapDescription(await fetchText(detail)) ?? null
-  } catch {
-    return null
+  // The site sits behind Cloudflare and turns away some requests in a burst:
+  // one more try after a pause saves most of them.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return readSapDescription(await fetchText(detail)) ?? null
+    } catch {
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1500))
+    }
   }
+  return null
 }
 
 function pageUrl(page: number): string {
